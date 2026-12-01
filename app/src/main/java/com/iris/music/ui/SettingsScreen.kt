@@ -199,7 +199,7 @@ internal fun SettingsPanel(
         // ==================== 外观 ====================
         CollapsibleSection(L.secAppearance, colors) {
         // ---- 明暗模式 ----
-        Text(L.darkMode, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.darkMode, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModeSwatch(L.modeDark, state.mode == IrisMode.DARK, colors,
@@ -213,7 +213,7 @@ internal fun SettingsPanel(
         Spacer(Modifier.height(14.dp))
 
         // ---- 主题 ----
-        Text(L.themeSection, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.themeSection, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -243,11 +243,11 @@ internal fun SettingsPanel(
             Column {
                 Spacer(Modifier.height(14.dp))
                 // ---- 自定义配色（紧跟主题）----
-                Text(L.customColors, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(L.customColors, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     L.customColorsNote,
-                    color = colors.subText, fontSize = 11.sp
+                    color = colors.subText, fontSize = 12.sp
                 )
                 Spacer(Modifier.height(10.dp))
                 CustomColorSection(
@@ -263,7 +263,7 @@ internal fun SettingsPanel(
         // 毛玻璃从独立开关并入这里：三者本质是同一维度（浮层背后怎么处理），
         // 拆成"材质选择 + 毛玻璃开关"会出现"实色 + 毛玻璃""液态玻璃 + 毛玻璃"这类
         // 语义打架的组合，后者还会把折射素材糊掉。
-        Text(L.surfaceStyle, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.surfaceStyle, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             when (state.surfaceStyle) {
@@ -271,7 +271,7 @@ internal fun SettingsPanel(
                 IrisSurfaceStyle.FROSTED -> L.surfaceFrostedNote
                 IrisSurfaceStyle.LIQUID -> L.surfaceLiquidNote
             },
-            color = colors.subText, fontSize = 11.sp
+            color = colors.subText, fontSize = 12.sp
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -293,29 +293,15 @@ internal fun SettingsPanel(
             exit = IrisMotion.collapseOut()
         ) {
             Column(Modifier.padding(top = 12.dp)) {
-                Text(
-                    L.frostBlur("%.1f".format(state.glassBlur)+"×"),
-                    color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    when {
-                        state.glassBlur < 0.55f -> L.frostClear
-                        state.glassBlur < 0.9f -> L.frostLight
-                        state.glassBlur < 1.25f -> L.frostStandard
-                        state.glassBlur < 1.6f -> L.frostHeavy
-                        else -> L.frostMax
-                    },
-                    color = colors.subText, fontSize = 11.sp
-                )
+                // r16：滑条五档 → 三档点选
+                Text(L.frostLevel, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                CompactSlider(
-                    value = state.glassBlur,
-                    onValueChange = { viewModel.setGlassBlur(it) },
-                    valueRange = GLASS_BLUR_MIN..GLASS_BLUR_MAX,
-                    activeColor = colors.primary,
-                    inactiveColor = colors.surface
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val g = state.glassBlur
+                    ModeSwatch(L.frostLevelLight, g < 0.88f, colors, modifier = Modifier.weight(1f)) { viewModel.setGlassBlur(0.75f) }
+                    ModeSwatch(L.frostLevelStd, g >= 0.88f && g < 1.22f, colors, modifier = Modifier.weight(1f)) { viewModel.setGlassBlur(GLASS_BLUR_DEFAULT) }
+                    ModeSwatch(L.frostLevelHeavy, g >= 1.22f, colors, modifier = Modifier.weight(1f)) { viewModel.setGlassBlur(1.45f) }
+                }
             }
         }
 
@@ -323,32 +309,30 @@ internal fun SettingsPanel(
         // 独立于「模糊浓度」：那个管浮层背后的玻璃，这个管最底层封面本身糊多少，
         // 实色材质下也生效，所以不放在上面那个 AnimatedVisibility 里。
         Column(Modifier.padding(top = 14.dp)) {
-            Text(L.bgBlur(state.bgBlur.toInt()), color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            // r16：滑条五档 → 三档点选
+            Text(L.bgBlurLevel, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(
                 when {
-                    state.bgBlur < 4f -> L.blurOff
-                    state.bgBlur < 18f -> L.blurSlight
-                    state.bgBlur < 34f -> L.blurMedium
-                    state.bgBlur < 50f -> L.blurStandard
-                    else -> L.blurExtreme
+                    state.bgBlur < 13f -> L.blurOff
+                    state.bgBlur < 34f -> L.blurSlight
+                    else -> L.blurStandard
                 },
-                color = colors.subText, fontSize = 11.sp
+                color = colors.subText, fontSize = 12.sp
             )
             Spacer(Modifier.height(8.dp))
-            CompactSlider(
-                value = state.bgBlur,
-                onValueChange = { viewModel.setBgBlur(it) },
-                valueRange = BG_BLUR_MIN..BG_BLUR_MAX,
-                activeColor = colors.primary,
-                inactiveColor = colors.surface
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val b = state.bgBlur
+                ModeSwatch(L.bgBlurLevelOff, b < 13f, colors, modifier = Modifier.weight(1f)) { viewModel.setBgBlur(0f) }
+                ModeSwatch(L.bgBlurLevelSlight, b >= 13f && b < 34f, colors, modifier = Modifier.weight(1f)) { viewModel.setBgBlur(22f) }
+                ModeSwatch(L.bgBlurLevelStd, b >= 34f, colors, modifier = Modifier.weight(1f)) { viewModel.setBgBlur(BG_BLUR_DEFAULT) }
+            }
         }
         Spacer(Modifier.height(14.dp))
         // ---- 界面排布 ----
         // 和材质、配色一样是独立一维：这里决定"整个 App 长什么结构"。
         // 卡片模式下歌单和上栏都不存在，所以下面那些歌单相关的设置项要跟着藏起来。
-        Text(L.layout, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.layout, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             when (state.layout) {
@@ -357,7 +341,7 @@ internal fun SettingsPanel(
                 IrisLayout.STACK -> L.layoutStackNote
                 IrisLayout.COMPACT -> L.layoutCompactNote
             },
-            color = colors.subText, fontSize = 11.sp
+            color = colors.subText, fontSize = 12.sp
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -379,7 +363,7 @@ internal fun SettingsPanel(
             exit = IrisMotion.collapseOut()
         ) {
             Column {
-                Text(L.rowStyle, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(L.rowStyle, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ModeSwatch(L.rowCompact, state.rowSize == 0, colors,
@@ -392,94 +376,109 @@ internal fun SettingsPanel(
 
                 Spacer(Modifier.height(14.dp))
 
-                SettingToggleRow(L.rowShowCover, state.showRowCover, colors) { viewModel.setShowRowCover(!state.showRowCover) }
-
-                Spacer(Modifier.height(10.dp))
-                SettingToggleRow(L.rowShowArtist, state.showRowArtist, colors,
-                    subtitle = L.rowShowArtistOff) { viewModel.setShowRowArtist(!state.showRowArtist) }
-
-                Spacer(Modifier.height(10.dp))
-                SettingToggleRow(L.rowShowPlaylist, state.showRowPlaylist, colors,
-                    subtitle = L.rowShowPlaylistOff) { viewModel.setShowRowPlaylist(!state.showRowPlaylist) }
-
-                Spacer(Modifier.height(10.dp))
-                SettingToggleRow(L.searchPinned, state.searchPersistent, colors,
-                    subtitle = L.searchPinnedOff) { viewModel.setSearchPersistent(!state.searchPersistent) }
-
-                Spacer(Modifier.height(10.dp))
-                SettingToggleRow(L.rowShowLikeBadge, state.showLikedBadge, colors,
-                    subtitle = L.rowShowLikeBadgeNote) { viewModel.setShowLikedBadge(!state.showLikedBadge) }
+                // r16：封面/歌手/所属歌单/点赞角标 四个开关 → 一个三档
+                val rowPreset = when {
+                    !state.showRowCover && !state.showRowArtist && !state.showRowPlaylist && !state.showLikedBadge -> 0
+                    state.showRowCover && state.showRowArtist && !state.showRowPlaylist && !state.showLikedBadge -> 1
+                    state.showRowCover && state.showRowArtist && state.showRowPlaylist && state.showLikedBadge -> 2
+                    else -> -1
+                }
+                fun applyRow(cover: Boolean, artist: Boolean, extra: Boolean) {
+                    if (state.showRowCover != cover) viewModel.setShowRowCover(cover)
+                    if (state.showRowArtist != artist) viewModel.setShowRowArtist(artist)
+                    if (state.showRowPlaylist != extra) viewModel.setShowRowPlaylist(extra)
+                    if (state.showLikedBadge != extra) viewModel.setShowLikedBadge(extra)
+                }
+                Text(L.rowContent, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    when (rowPreset) {
+                        0 -> L.rowContentSimpleNote
+                        1 -> L.rowContentStdNote
+                        2 -> L.rowContentFullNote
+                        else -> L.customCombo
+                    },
+                    color = colors.subText, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModeSwatch(L.rowContentSimple, rowPreset == 0, colors, modifier = Modifier.weight(1f)) { applyRow(false, false, false) }
+                    ModeSwatch(L.rowContentStd, rowPreset == 1, colors, modifier = Modifier.weight(1f)) { applyRow(true, true, false) }
+                    ModeSwatch(L.rowContentFull, rowPreset == 2, colors, modifier = Modifier.weight(1f)) { applyRow(true, true, true) }
+                }
+                Spacer(Modifier.height(14.dp))
             }
         }
-        // ---- 上栏 / 卡片 / 推荐区（原散落在播放、数据、推荐三个分区）----
-        // ---- 上栏排序行 ----
-        SettingToggleRow(
-            L.topBarSort,
-            state.showSortBar,
-            colors,
-            subtitle = L.topBarSortOff
-        ) { viewModel.setShowSortBar(!state.showSortBar) }
-        Spacer(Modifier.height(10.dp))
-        SettingToggleRow(
-            L.topBarIdleHide,
-            state.topBarAutoHide,
-            colors,
-            subtitle = L.topBarIdleHideNote
-        ) { viewModel.setTopBarAutoHide(!state.topBarAutoHide) }
-        Spacer(Modifier.height(10.dp))
-        SettingToggleRow(
-            L.fullScreenCard,
-            state.fullScreenCard,
-            colors,
-            subtitle = L.fullScreenCardDesc
-        ) { viewModel.toggleFullScreenCard() }
-        Spacer(Modifier.height(10.dp))
-        SettingToggleRow(
-            L.showRecsOnPlaylists,
-            state.showRecommendations,
-            colors,
-            subtitle = L.showRecsOff
-        ) { viewModel.setShowRecommendations(!state.showRecommendations) }
-        Spacer(Modifier.height(6.dp))
+        // ---- 上栏（r16：搜索框常驻 / 显示排序 / 静止隐藏 三个开关 → 一个三档）----
+        val barPreset = when {
+            state.searchPersistent && state.showSortBar && !state.topBarAutoHide -> 0
+            !state.searchPersistent && !state.showSortBar && !state.topBarAutoHide -> 1
+            !state.searchPersistent && !state.showSortBar && state.topBarAutoHide -> 2
+            else -> -1
+        }
+        fun applyBar(search: Boolean, sort: Boolean, hide: Boolean) {
+            if (state.searchPersistent != search) viewModel.setSearchPersistent(search)
+            if (state.showSortBar != sort) viewModel.setShowSortBar(sort)
+            if (state.topBarAutoHide != hide) viewModel.setTopBarAutoHide(hide)
+        }
+        Text(L.topBarLevel, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when (barPreset) {
+                0 -> L.topBarFullNote
+                1 -> L.topBarSimpleNote
+                2 -> L.topBarImmersiveNote
+                else -> L.customCombo
+            },
+            color = colors.subText, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeSwatch(L.topBarFull, barPreset == 0, colors, modifier = Modifier.weight(1f)) { applyBar(true, true, false) }
+            ModeSwatch(L.topBarSimple, barPreset == 1, colors, modifier = Modifier.weight(1f)) { applyBar(false, false, false) }
+            ModeSwatch(L.topBarImmersive, barPreset == 2, colors, modifier = Modifier.weight(1f)) { applyBar(false, false, true) }
+        }
+        // 「全屏播放卡片」开关已砍（r16）：双击卡片空白处切换，状态照旧持久化
+        Spacer(Modifier.height(14.dp))
         MoreFold(L.moreAppearance, colors) {
         // ---- 自定义背景 ----
-        Text(L.customBackground, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.customBackground, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             if (state.customBackgroundUri != null) L.customBgOn
             else L.customBgOff,
-            color = colors.subText, fontSize = 11.sp
+            color = colors.subText, fontSize = 12.sp
         )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 Modifier
-                    .weight(1f).height(40.dp)
+                    .weight(1f).height(44.dp)
                     .clip(IrisShape.item)
                     .background(if (state.theme == IrisTheme.CUSTOM) colors.primary else colors.primary.copy(alpha = 0.18f))
                     .clickable { Haptics.tap(); onPickBackground() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(L.pickImage,
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     color = if (state.theme == IrisTheme.CUSTOM) colors.primary.readableTextOn() else colors.primary)
             }
             if (state.customBackgroundUri != null) {
                 Box(
                     Modifier
-                        .weight(1f).height(40.dp)
+                        .weight(1f).height(44.dp)
                         .clip(IrisShape.item)
                         .background(colors.surface)
                         .clickable { Haptics.tap(); viewModel.setCustomBackground(null) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(L.resetCover, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.text)
+                    Text(L.resetCover, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.text)
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
         // ---- 界面圆角 ----
-        Text(L.cornerRadius, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.cornerRadius, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             when {
@@ -489,7 +488,7 @@ internal fun SettingsPanel(
                 state.cornerBase < 40f -> L.cornerLarge
                 else -> L.cornerPill
             } + " · ${state.cornerBase.toInt()}dp",
-            color = colors.subText, fontSize = 11.sp
+            color = colors.subText, fontSize = 12.sp
         )
         Spacer(Modifier.height(8.dp))
         CompactSlider(
@@ -504,7 +503,7 @@ internal fun SettingsPanel(
         // 拖动时只改本地值，松手才提交全局——否则每次 onValueChange 都切 Density，
         // 触发整树重测量打断手势，表现为"拉不动"。
         var pendingFontScale by remember(state.fontScale) { mutableStateOf(state.fontScale) }
-        Text(L.fontSize, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.fontSize, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             when {
@@ -513,7 +512,7 @@ internal fun SettingsPanel(
                 pendingFontScale < 1.18f -> L.fontLarge
                 else -> L.fontXL
             } + " · ${(pendingFontScale * 100).toInt()}%",
-            color = colors.subText, fontSize = 11.sp
+            color = colors.subText, fontSize = 12.sp
         )
         Spacer(Modifier.height(8.dp))
         CompactSlider(
@@ -526,7 +525,7 @@ internal fun SettingsPanel(
         )
         Spacer(Modifier.height(14.dp))
         // ---- 界面字体 ----
-        Text(L.appFont, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.appFont, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModeSwatch(L.fontSystem, state.uiFont == 0, colors, modifier = Modifier.weight(1f)) { viewModel.setUiFont(0) }
@@ -554,7 +553,7 @@ internal fun SettingsPanel(
             Column(Modifier.padding(top = 10.dp)) {
                 Text(
                     L.fadeSeconds("%.1f".format(state.fadeMs / 1000f)),
-                    color = colors.subText, fontSize = 11.sp
+                    color = colors.subText, fontSize = 12.sp
                 )
                 Spacer(Modifier.height(4.dp))
                 CompactSlider(
@@ -584,7 +583,7 @@ internal fun SettingsPanel(
         Spacer(Modifier.height(12.dp))
         if (state.coverLyric) {
             Column {
-                Text(L.coverLyricLinesLabel, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(L.coverLyricLinesLabel, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ModeSwatch(L.lines1, state.coverLyricLines == 1, colors,
@@ -619,7 +618,7 @@ internal fun SettingsPanel(
         Spacer(Modifier.height(6.dp))
         MoreFold(L.moreLyricStyle, colors) {
         Column {
-            Text(L.lyricAlign, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(L.lyricAlign, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ModeSwatch(L.alignLeft, state.lyricAlign == 0, colors,
@@ -633,7 +632,7 @@ internal fun SettingsPanel(
         Spacer(Modifier.height(14.dp))
         // ---- 歌词字体 ----
         Column {
-            Text(L.lyricFont, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(L.lyricFont, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ModeSwatch(L.fontSystem, state.lyricFont == 0, colors, modifier = Modifier.weight(1f)) { viewModel.setLyricFont(0) }
@@ -642,7 +641,7 @@ internal fun SettingsPanel(
         }
         Spacer(Modifier.height(14.dp))
         // ---- 歌词字号 ----
-        Text(L.lyricFontSize(state.lyricFontSize.toInt()), color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.lyricFontSize(state.lyricFontSize.toInt()), color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         CompactSlider(
             value = state.lyricFontSize,
             onValueChange = { viewModel.setLyricFontSize(it) },
@@ -676,7 +675,16 @@ internal fun SettingsPanel(
 
         Spacer(Modifier.height(10.dp))
 
-        // ---- 物理动效 ----
+        // ---- 动效（r18：Ben 认为 r16 的三档合并过狠，拆回三个独立开关）----
+        SettingToggleRow(
+            L.springyMotion,
+            state.jellyAnim,
+            colors,
+            subtitle = L.springyMotionNote
+        ) { viewModel.setJellyAnim(!state.jellyAnim) }
+
+        Spacer(Modifier.height(10.dp))
+
         SettingToggleRow(
             L.physicsMotion,
             state.tiltSpectrum || state.coverShake,
@@ -686,15 +694,15 @@ internal fun SettingsPanel(
 
         Spacer(Modifier.height(10.dp))
 
-        // ---- 灵动动效 ----
+        // 封面随节拍跳动：独立于音律震动，复用同一套底鼓检测
         SettingToggleRow(
-            L.springyMotion,
-            state.jellyAnim,
+            L.coverBeat,
+            state.coverBeatPulse,
             colors,
-            subtitle = L.springyMotionNote
-        ) { viewModel.setJellyAnim(!state.jellyAnim) }
+            subtitle = L.coverBeatNote
+        ) { viewModel.setCoverBeatPulse(!state.coverBeatPulse) }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(14.dp))
 
         // ---- 低音马达震动（beta） ----
         SettingToggleRow(
@@ -711,16 +719,29 @@ internal fun SettingsPanel(
             exit = IrisMotion.collapseOut()
         ) {
             Column(Modifier.padding(top = 10.dp)) {
-                Text(L.vibStrength, color = colors.subText, fontSize = 11.sp)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeSwatch(L.vibLightTap, state.bassHapticsIntensity == 0, colors,
-                        modifier = Modifier.weight(1f)) { viewModel.setBassHapticsIntensity(0) }
-                    ModeSwatch(L.rowStandard, state.bassHapticsIntensity == 1, colors,
-                        modifier = Modifier.weight(1f)) { viewModel.setBassHapticsIntensity(1) }
-                    ModeSwatch(L.vibHeavyHit, state.bassHapticsIntensity == 2, colors,
-                        modifier = Modifier.weight(1f)) { viewModel.setBassHapticsIntensity(2) }
+                // r18d：三档 → 连续滑条 0–100；拖动每跨 10 预览一下，松手保存并再预览
+                var pendingStrength by remember(state.bassHapticsIntensity) {
+                    mutableStateOf(state.bassHapticsIntensity.toFloat())
                 }
+                Text(
+                    L.vibStrength + " · ${pendingStrength.toInt()}",
+                    color = colors.subText, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                CompactSlider(
+                    value = pendingStrength,
+                    onValueChange = {
+                        if ((it / 10f).toInt() != (pendingStrength / 10f).toInt()) {
+                            com.iris.music.audio.BassHaptics.preview(it.toInt())
+                        }
+                        pendingStrength = it
+                    },
+                    onValueChangeFinished = { viewModel.setBassHapticsIntensity(pendingStrength.toInt()) },
+                    valueRange = 0f..100f,
+                    detents = listOf(55f),
+                    activeColor = colors.primary,
+                    inactiveColor = colors.surface
+                )
 
                 MoreFold(L.moreBass, colors) {
                 Spacer(Modifier.height(10.dp))
@@ -734,58 +755,14 @@ internal fun SettingsPanel(
                     subtitle = L.vibAdaptiveNote
                 ) { viewModel.setBassHapticsAdaptive(!state.bassHapticsAdaptive) }
 
-                // 单次震动时长仅在「自适应」关闭时显示（自适应时由鼓点时长接管）
-                AnimatedVisibility(
-                    visible = !state.bassHapticsAdaptive,
-                    enter = IrisMotion.expandIn(),
-                    exit = IrisMotion.collapseOut()
-                ) {
-                    Column {
-                        Spacer(Modifier.height(10.dp))
-
-                        // 单次震动时长：三档（短/中/长 = 8/20/30ms），按钮替代滑条——
-                        // 底部滑条手势竞争太强调不动，改成点选一档最稳。
-                        Text(L.vibDuration, color = colors.subText, fontSize = 11.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val dur = state.bassHapticsPulseMs
-                            ModeSwatch(L.vibShort, dur <= 6, colors,
-                                modifier = Modifier.weight(1f)) {
-                                viewModel.setBassHapticsPulseMs(4); BassHaptics.preview(state.bassHapticsIntensity)
-                            }
-                            ModeSwatch(L.vibMedium, dur > 6 && dur < 15, colors,
-                                modifier = Modifier.weight(1f)) {
-                                viewModel.setBassHapticsPulseMs(10); BassHaptics.preview(state.bassHapticsIntensity)
-                            }
-                            ModeSwatch(L.vibLong, dur >= 15, colors,
-                                modifier = Modifier.weight(1f)) {
-                                viewModel.setBassHapticsPulseMs(18); BassHaptics.preview(state.bassHapticsIntensity)
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                // 触发灵敏度：三档（低/中/高）。始终可单独调节，不受自适应影响。
-                Text(L.triggerSensitivity, color = colors.subText, fontSize = 11.sp)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val sens = state.bassHapticsSensitivity
-                    ModeSwatch(L.sensLow, sens <= 3, colors,
-                        modifier = Modifier.weight(1f)) { viewModel.setBassHapticsSensitivity(3) }
-                    ModeSwatch(L.vibMedium, sens > 3 && sens < 7, colors,
-                        modifier = Modifier.weight(1f)) { viewModel.setBassHapticsSensitivity(5) }
-                    ModeSwatch(L.sensHigh, sens >= 7, colors,
-                        modifier = Modifier.weight(1f)) { viewModel.setBassHapticsSensitivity(8) }
-                }
-
+                // r16：「单次震动时长」「触发灵敏度」已砍——自适应开时由鼓点时长/力度接管，
+                // 关时沿用已存的值（默认中档）。细调只留「自适应」「同步」。
                 Spacer(Modifier.height(12.dp))
 
                 // 震动同步：自动按输出延迟补偿后的微调，±250ms，步进 10ms
-                Text(L.bassSync, color = colors.subText, fontSize = 11.sp)
+                Text(L.bassSync, color = colors.subText, fontSize = 12.sp)
                 Spacer(Modifier.height(2.dp))
-                Text(L.bassSyncNote(state.bassHapticsSync), color = colors.subText, fontSize = 10.sp)
+                Text(L.bassSyncNote(state.bassHapticsSync), color = colors.subText, fontSize = 11.sp)
                 Spacer(Modifier.height(6.dp))
                 CompactSlider(
                     // 中间留一段"卡位"（滑条宽度的 12%）都算 0 = 自动，拖回中间就能稳稳落回原位，
@@ -811,28 +788,6 @@ internal fun SettingsPanel(
                     activeColor = colors.primary,
                     inactiveColor = colors.surface
                 )
-                Spacer(Modifier.height(14.dp))
-
-                // 低音截止频率：多少 Hz 以下算作"低音"（走底鼓闷震），120–320Hz 可调。
-                // 调高 → 更多中低频鼓（如厚底鼓/低 tom）归入低音走沉震；调低 → 只有最低的底鼓算低音。
-                Text(L.bassCutoff, color = colors.subText, fontSize = 11.sp)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    L.bassCutoffNote(state.bassHapticsLowCutoff),
-                    color = colors.subText, fontSize = 10.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                CompactSlider(
-                    value = (state.bassHapticsLowCutoff - 120) / 200f,
-                    onValueChange = {
-                        // 120–320Hz，步进 10Hz
-                        val hz = (120 + (it * 200f)).toInt().let { v -> (v / 10) * 10 }.coerceIn(120, 320)
-                        viewModel.setBassHapticsLowCutoff(hz)
-                    },
-                    valueRange = 0f..1f,
-                    activeColor = colors.primary,
-                    inactiveColor = colors.surface
-                )
                 }
             }
         }
@@ -843,41 +798,41 @@ internal fun SettingsPanel(
         // ==================== 曲库 ====================
         CollapsibleSection(L.secLibrary, colors) {
         // ---- 指定文件夹 ----
-        Text(L.scanFolder, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.scanFolder, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             if (state.scanRoot != null) L.scanCurrent(state.scanRoot!!)
             else L.scanUnsetNote,
-            color = colors.subText, fontSize = 11.sp, lineHeight = 16.sp
+            color = colors.subText, fontSize = 12.sp, lineHeight = 18.sp
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 Modifier
-                    .weight(1f).height(40.dp)
+                    .weight(1f).height(44.dp)
                     .clip(IrisShape.item)
                     .background(colors.primary.copy(alpha = 0.18f))
                     .clickable { Haptics.tap(); folderPickerLauncher.launch(null) },
                 contentAlignment = Alignment.Center
             ) {
-                Text(L.pickFolder, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.primary)
+                Text(L.pickFolder, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.primary)
             }
             if (state.scanRoot != null) {
                 Box(
                     Modifier
-                        .weight(1f).height(40.dp)
+                        .weight(1f).height(44.dp)
                         .clip(IrisShape.item)
                         .background(colors.surface)
                         .clickable { Haptics.tap(); viewModel.setScanRoot(null) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(L.restoreAll, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.text)
+                    Text(L.restoreAll, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.text)
                 }
             }
         }
         if (scanRootStatus.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
-            Text(scanRootStatus, color = colors.subText, fontSize = 11.sp, lineHeight = 16.sp)
+            Text(scanRootStatus, color = colors.subText, fontSize = 12.sp, lineHeight = 18.sp)
         }
         // ---- 存储权限 ----
         // 「所有文件访问」未授予时曲库直扫会漏歌。启动只在首次引导一次，
@@ -885,13 +840,13 @@ internal fun SettingsPanel(
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
             && !android.os.Environment.isExternalStorageManager()) {
             Spacer(Modifier.height(12.dp))
-            Text(L.storagePerm, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(L.storagePerm, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text(L.storagePermWarn, color = colors.subText, fontSize = 11.sp, lineHeight = 16.sp)
+            Text(L.storagePermWarn, color = colors.subText, fontSize = 12.sp, lineHeight = 18.sp)
             Spacer(Modifier.height(8.dp))
             Box(
                 Modifier
-                    .fillMaxWidth().height(40.dp)
+                    .fillMaxWidth().height(44.dp)
                     .clip(IrisShape.item)
                     .background(colors.primary.copy(alpha = 0.18f))
                     .clickable {
@@ -909,12 +864,12 @@ internal fun SettingsPanel(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text(L.goEnable, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.primary)
+                Text(L.goEnable, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.primary)
             }
         }
         Spacer(Modifier.height(14.dp))
         // ---- 文件夹 ----（r4 按用户要求加回）
-        Text(L.musicFolders, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.musicFolders, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         LazyColumn(
             modifier = Modifier.heightIn(max = 200.dp),
@@ -936,14 +891,22 @@ internal fun SettingsPanel(
         Spacer(Modifier.height(14.dp))
 
         // ---- 推荐探索度 ----
-        Text(L.recExplore, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        // r16：从外观挪来，和推荐探索度放一起
+        SettingToggleRow(
+            L.showRecsOnPlaylists,
+            state.showRecommendations,
+            colors,
+            subtitle = L.showRecsOff
+        ) { viewModel.setShowRecommendations(!state.showRecommendations) }
+        Spacer(Modifier.height(14.dp))
+        Text(L.recExplore, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             if (state.exploration < 0.2f) L.recSafe
             else if (state.exploration < 0.5f) L.recBalanced
             else if (state.exploration < 0.8f) L.recExploreMost
             else L.recRandom,
-            color = colors.subText, fontSize = 11.sp
+            color = colors.subText, fontSize = 12.sp
         )
         Spacer(Modifier.height(8.dp))
         CompactSlider(
@@ -961,8 +924,8 @@ internal fun SettingsPanel(
         Text(
             L.aboutBody(BuildConfig.VERSION_NAME),
             color = colors.subText,
-            fontSize = 12.sp,
-            lineHeight = 18.sp
+            fontSize = 13.sp,
+            lineHeight = 19.sp
         )
 
         Spacer(Modifier.height(14.dp))
@@ -970,7 +933,7 @@ internal fun SettingsPanel(
         // ---- 检查更新（opt-in）----
         UpdateCheckSection(colors)
         Spacer(Modifier.height(14.dp))
-        Text(L.languageLabel, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.languageLabel, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         val langApp = LocalContext.current.applicationContext as android.app.Application
         Spacer(Modifier.height(2.dp))
@@ -990,10 +953,10 @@ internal fun SettingsPanel(
         }
         if (L.langSelection == "sys") {
             Spacer(Modifier.height(6.dp))
-            Text(L.langSummary, color = colors.subText, fontSize = 11.sp)
+            Text(L.langSummary, color = colors.subText, fontSize = 12.sp)
         }
         Spacer(Modifier.height(14.dp))
-        Text(L.myData, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(L.myData, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         DataTransferSection(colors, state.allSongs, onImported = viewModel::onDataImported)
         Spacer(Modifier.height(18.dp))
@@ -1028,7 +991,7 @@ private fun SectionHeader(text: String, colors: IrisColors) {
     Text(
         text,
         color = colors.text,
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         fontWeight = FontWeight.Black
     )
 }
@@ -1051,10 +1014,10 @@ private fun MoreFold(
                 .fillMaxWidth()
                 .clip(IrisShape.item)
                 .clickable { Haptics.tap(); open = !open }
-                .padding(vertical = 8.dp, horizontal = 2.dp),
+                .padding(vertical = 10.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = colors.subText, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            Text(label, color = colors.subText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f))
             Canvas(Modifier.size(12.dp).graphicsLayer { rotationZ = rot }) {
                 val w = size.width; val h = size.height; val st = w * 0.14f
@@ -1097,11 +1060,11 @@ private fun CollapsibleSection(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() }
                 ) { Haptics.tap(); expanded = !expanded }
-                .padding(vertical = 8.dp, horizontal = 2.dp),
+                .padding(vertical = 10.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(title, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Black)
+            Text(title, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.Black)
             // 右侧箭头：收起指向右、展开指向下，220ms 旋转过渡
             val rot by animateFloatAsState(
                 targetValue = if (expanded) 90f else 0f,
@@ -1192,8 +1155,8 @@ private fun DataTransferSection(colors: IrisColors, songs: List<Song>, onImporte
             L.dataExportNote +
                 L.dataMergeNote,
             color = colors.subText,
-            fontSize = 12.sp,
-            lineHeight = 18.sp
+            fontSize = 13.sp,
+            lineHeight = 19.sp
         )
 
         Spacer(Modifier.height(10.dp))
@@ -1201,7 +1164,7 @@ private fun DataTransferSection(colors: IrisColors, songs: List<Song>, onImporte
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 Modifier
-                    .weight(1f).height(40.dp)
+                    .weight(1f).height(44.dp)
                     .clip(IrisShape.item)
                     .background(if (busy) colors.primary.copy(alpha = 0.18f) else colors.primary)
                     .clickable(enabled = !busy) {
@@ -1213,14 +1176,14 @@ private fun DataTransferSection(colors: IrisColors, songs: List<Song>, onImporte
             ) {
                 Text(
                     L.exportData,
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     color = if (busy) colors.primary else colors.primary.readableTextOn()
                 )
             }
 
             Box(
                 Modifier
-                    .weight(1f).height(40.dp)
+                    .weight(1f).height(44.dp)
                     .clip(IrisShape.item)
                     .background(colors.primary.copy(alpha = 0.18f))
                     .clickable(enabled = !busy) {
@@ -1233,7 +1196,7 @@ private fun DataTransferSection(colors: IrisColors, songs: List<Song>, onImporte
             ) {
                 Text(
                     "导入数据",
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     color = colors.primary
                 )
             }
@@ -1241,7 +1204,7 @@ private fun DataTransferSection(colors: IrisColors, songs: List<Song>, onImporte
 
         if (status.isNotBlank()) {
             Spacer(Modifier.height(10.dp))
-            Text(status, color = colors.subText, fontSize = 12.sp, lineHeight = 18.sp)
+            Text(status, color = colors.subText, fontSize = 13.sp, lineHeight = 19.sp)
         }
     }
 }
@@ -1288,7 +1251,7 @@ private fun UpdateCheckSection(colors: IrisColors) {
                     // 检查按钮：主色，与设置页其它按钮同构
                     Box(
                         Modifier
-                            .weight(1f).height(40.dp)
+                            .weight(1f).height(44.dp)
                             .clip(IrisShape.item)
                             .background(if (checking) colors.primary.copy(alpha = 0.18f) else colors.primary)
                             .clickable(enabled = !checking) {
@@ -1312,7 +1275,7 @@ private fun UpdateCheckSection(colors: IrisColors) {
                     ) {
                         Text(
                             if (checking) L.checkingShort else L.checkUpdate,
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp, fontWeight = FontWeight.Bold,
                             color = if (checking) colors.primary else colors.primary.readableTextOn()
                         )
                     }
@@ -1322,7 +1285,7 @@ private fun UpdateCheckSection(colors: IrisColors) {
                     Spacer(Modifier.height(10.dp))
                     Text(
                         statusText,
-                        color = colors.subText, fontSize = 12.sp,
+                        color = colors.subText, fontSize = 13.sp,
                         fontWeight = if (newTag != null) FontWeight.Bold else FontWeight.Normal
                     )
                     // 发现新版本时给个跳转 release 页的入口
@@ -1330,7 +1293,7 @@ private fun UpdateCheckSection(colors: IrisColors) {
                         Spacer(Modifier.height(8.dp))
                         Box(
                             Modifier
-                                .fillMaxWidth().height(40.dp)
+                                .fillMaxWidth().height(44.dp)
                                 .clip(IrisShape.item)
                                 .background(colors.primary.copy(alpha = 0.18f))
                                 .clickable {
@@ -1344,7 +1307,7 @@ private fun UpdateCheckSection(colors: IrisColors) {
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(L.goDownload, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.primary)
+                            Text(L.goDownload, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.primary)
                         }
                     }
                 }
@@ -1385,11 +1348,11 @@ private fun FloatingLyricSection(colors: IrisColors, headerColor: Color) {
     fun writeBool(key: String, v: Boolean) = prefs.edit().putBoolean(key, v).apply()
     fun writeFloat(key: String, v: Float) = prefs.edit().putFloat(key, v).apply()
 
-    Text(L.floatLyric, color = headerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    Text(L.floatLyric, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(4.dp))
     Text(
         L.floatLyricNote,
-        color = colors.subText, fontSize = 11.sp
+        color = colors.subText, fontSize = 12.sp
     )
     Spacer(Modifier.height(10.dp))
     SettingToggleRow(
@@ -1422,12 +1385,12 @@ private fun FloatingLyricSection(colors: IrisColors, headerColor: Color) {
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(L.goFloatPerm, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.primary)
+                    Text(L.goFloatPerm, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.primary)
                 }
             }
 
             Spacer(Modifier.height(10.dp))
-            Text(L.floatFontSize(font.toInt()), color = colors.subText, fontSize = 11.sp)
+            Text(L.floatFontSize(font.toInt()), color = colors.subText, fontSize = 12.sp)
             CompactSlider(
                 value = font,
                 onValueChange = { font = it; writeFloat(FloatingLyric.KEY_FONT, it) },
@@ -1437,7 +1400,7 @@ private fun FloatingLyricSection(colors: IrisColors, headerColor: Color) {
             )
 
             Spacer(Modifier.height(10.dp))
-            Text(L.floatWidth((widthFrac * 100).toInt()), color = colors.subText, fontSize = 11.sp)
+            Text(L.floatWidth((widthFrac * 100).toInt()), color = colors.subText, fontSize = 12.sp)
             CompactSlider(
                 value = widthFrac,
                 onValueChange = { widthFrac = it; writeFloat(FloatingLyric.KEY_WIDTH, it) },
@@ -1447,7 +1410,7 @@ private fun FloatingLyricSection(colors: IrisColors, headerColor: Color) {
             )
 
             Spacer(Modifier.height(10.dp))
-            Text(L.floatBgAlpha((bg * 100).toInt()), color = colors.subText, fontSize = 11.sp)
+            Text(L.floatBgAlpha((bg * 100).toInt()), color = colors.subText, fontSize = 12.sp)
             CompactSlider(
                 value = bg,
                 onValueChange = { bg = it; writeFloat(FloatingLyric.KEY_BG, it) },
@@ -1476,17 +1439,18 @@ private fun SettingToggleRow(
             .fillMaxWidth()
             .irisSurface(GlassLevel.CARD, colors, IrisShape.item)
             .clickable { Haptics.tap(); onToggle() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             if (subtitle != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(subtitle, color = colors.subText, fontSize = 10.sp, lineHeight = 13.sp)
+                Spacer(Modifier.height(3.dp))
+                Text(subtitle, color = colors.subText, fontSize = 12.sp, lineHeight = 16.sp)
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         IrisSwitch(checked, colors)
     }
 }
@@ -1509,11 +1473,12 @@ private fun ModeSwatch(
                 accent = if (selected) colors.primary else null
             )
             .clickable { Haptics.tap(); onClick() }
-            .padding(vertical = 10.dp),
+            .heightIn(min = 44.dp)
+            .padding(vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = if (selected) colors.primary.readableOn(colors.card, 3.2f) else colors.subText,
-            fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 

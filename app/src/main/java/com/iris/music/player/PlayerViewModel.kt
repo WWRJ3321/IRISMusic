@@ -202,7 +202,7 @@ data class PlayerUiState(
     /** 低音马达震动（beta · 多维听感） */
     val bassHaptics: Boolean = false,
     /** 震动强度档位：0=轻点 1=标准 2=重击 */
-    val bassHapticsIntensity: Int = 1,
+    val bassHapticsIntensity: Int = 55,
     /** 单次震动时长 ms，1-30 */
     val bassHapticsPulseMs: Int = 20,
     /** 触发灵敏度 1-10，越大越容易触发 */
@@ -212,6 +212,8 @@ data class PlayerUiState(
     val bassHapticsSync: Int = 0,
     /** 自适应：时长/灵敏度跟随音乐实时变化 */
     val bassHapticsAdaptive: Boolean = false,
+    /** r14：封面随节拍（底鼓）跳动，独立于 bassHaptics */
+    val coverBeatPulse: Boolean = false,
     /** 虚拟低音（V2.2 · beta） */
     val virtualBass: Boolean = false,
     /** 虚拟低音混合强度 0-100 */
@@ -323,12 +325,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             jellyAnim = prefs.getBoolean(KEY_JELLY_ANIM, false),
             silenceSkip = prefs.getBoolean(SilenceSkipper.KEY_ENABLED, false),
             bassHaptics = prefs.getBoolean(BassHaptics.KEY_ENABLED, false),
-            bassHapticsIntensity = prefs.getInt(BassHaptics.KEY_INTENSITY, 1).coerceIn(0, 2),
+            bassHapticsIntensity = BassHaptics.migrateStrength(prefs),
             bassHapticsPulseMs = prefs.getInt(BassHaptics.KEY_PULSE_MS, 20).coerceIn(1, 30),
             bassHapticsSensitivity = prefs.getInt(BassHaptics.KEY_SENSITIVITY, 5).coerceIn(1, 10),
             bassHapticsLowCutoff = prefs.getInt(BassHaptics.KEY_LOW_CUTOFF, 250).coerceIn(120, 320),
             bassHapticsSync = prefs.getInt(BassHaptics.KEY_SYNC_OFFSET, 0).coerceIn(-250, 250),
             bassHapticsAdaptive = prefs.getBoolean(BassHaptics.KEY_ADAPTIVE, false),
+            coverBeatPulse = prefs.getBoolean(BassHaptics.KEY_COVER_BEAT, false),
             virtualBass = prefs.getBoolean(VirtualBass.KEY_ENABLED, false),
             virtualBassStrength = prefs.getInt(VirtualBass.KEY_STRENGTH, 50).coerceIn(0, 100),
             rangeEnhancer = prefs.getBoolean(RangeEnhancer.KEY_ENABLED, false),
@@ -749,6 +752,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         // 纯 prefs 驱动的音效：重读开关与强度（与 MusicService.onCreate 同源）
         VirtualBass.init(prefs); RangeEnhancer.init(prefs); VirtualSurround.init(prefs)
         SpatialWide.init(prefs); SafeLimiter.init(prefs)
+        // 音律震动 / 封面随节拍：检测器开关跟随导入值（r14）
+        BassHaptics.setEnabled(fresh.bassHaptics)
+        BassHaptics.setCoverBeat(fresh.coverBeatPulse)
         applyPlaybackModes()
         applyFilters(resetToFirst = false)
         updateRecommendations()
@@ -1270,12 +1276,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(bassHaptics = enabled)
     }
 
+    /** r14：封面随节拍跳动（复用音律震动的底鼓检测，震动关闭时也可用） */
+    fun setCoverBeatPulse(enabled: Boolean) {
+        prefs.edit().putBoolean(BassHaptics.KEY_COVER_BEAT, enabled).apply()
+        BassHaptics.setCoverBeat(enabled)
+        _state.value = _state.value.copy(coverBeatPulse = enabled)
+    }
+
     /** 震动强度：0=轻点 1=标准 2=重击 */
     fun setBassHapticsIntensity(level: Int) {
-        val lv = level.coerceIn(0, 2)
-        prefs.edit().putInt(BassHaptics.KEY_INTENSITY, lv).apply()
+        val lv = level.coerceIn(0, 100)
+        prefs.edit().putInt(BassHaptics.KEY_STRENGTH, lv).apply()
         BassHaptics.setIntensity(lv)
-        BassHaptics.preview(lv) // 选档即时预览：用该档波形震一下
+        BassHaptics.preview(lv) // 松手即时预览
         _state.value = _state.value.copy(bassHapticsIntensity = lv)
     }
 
@@ -1401,7 +1414,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     /** 一键复位全部音效：面板里 7 个独立音效全部关停、强度回到默认（配合 EQ 曲线 reset 构成完整 Reset） */
     fun resetAllEffects() {
         setBassHaptics(false)
-        setBassHapticsIntensity(1)
+        setBassHapticsIntensity(55)
         setBassHapticsPulseMs(20)
         setBassHapticsSensitivity(5)
         setBassHapticsLowCutoff(250)
@@ -1676,11 +1689,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (newSong != null && cid != null && newSong.id != cid) return
 
         // 切歌追踪：如果歌曲变了，记录上一首歌的播放时长
-        if (newSong != null && newSong.id != prevSongId && prevSongId >= 0) {
-            val playedMs = prevPlayedMs()
-            val prevDuration = _state.value.allSongs.firstOrNull { it.id == prevSongId }?.durationMs ?: 0L
-            PlayHistory.recordPlay(prevSongId, playedMs, prevDuration)
-        }
+        // 播放计数已挪进 MusicService（服务里按曲目切换结算），这里不再记，避免双计
         if (newSong != null && newSong.id != prevSongId) {
             prevSongId = newSong.id
             // 新曲从头走表：闭合段清零，当前段按播放器状态开启
@@ -1955,6 +1964,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
         val index = startIndex.coerceIn(0, queue.lastIndex)
 
+        // v5.0.1：随机播放下只是换了排序（歌曲集合没变）时，保留现有洗牌时间线，
+        // 不再重洗——否则用户改个排序，「下一首」就变了。集合变了（筛选/文件夹/歌单）才重洗。
+        if (_state.value.shuffle && timelineHasSameSongs(c, queue)) {
+            val wantId = queue[index].id.toString()
+            val t = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == wantId }
+            if (t != null) {
+                if (t != c.currentMediaItemIndex) {
+                    c.seekTo(t, startPositionMs)
+                    if (c.playbackState == Player.STATE_IDLE) c.prepare()
+                }
+                _state.value = _state.value.copy(currentIndex = index)
+                return
+            }
+        }
+
         // 目标位置正好是当前正在播放的那一首：保住这首不重建，只同步它前后的条目。
         // 原先这里直接 return，播放器会一直留着旧队列——筛选后 UI 显示 30 首、
         // 播放器里还是全库 500 首，自动切歌会放到筛选外的歌，点歌也会因为
@@ -1974,6 +1998,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         c.setMediaItems(order.map { it.toMediaItem() }, playIdx, startPositionMs)
         c.prepare()
         _state.value = _state.value.copy(currentIndex = index)
+    }
+
+    /** 播放器时间线与 [queue] 是否是同一批歌（只比集合，不比顺序） */
+    private fun timelineHasSameSongs(c: MediaController, queue: List<Song>): Boolean {
+        if (c.mediaItemCount != queue.size) return false
+        val ids = HashSet<String>(queue.size * 2)
+        for (s in queue) ids.add(s.id.toString())
+        for (i in 0 until c.mediaItemCount) if (c.getMediaItemAt(i).mediaId !in ids) return false
+        return true
     }
 
     /**

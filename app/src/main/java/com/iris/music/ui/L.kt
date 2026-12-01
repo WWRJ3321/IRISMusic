@@ -451,7 +451,39 @@ object L {
     val secLibrary get() = if (zh) "曲库" else "Library"
     val moreAppearance get() = if (zh) "更多外观：背景、圆角、字号、字体" else "More: background, corners, text size, font"
     val moreLyricStyle get() = if (zh) "歌词样式：对齐、字体、字号" else "Lyric style: alignment, font, size"
-    val moreBass get() = if (zh) "震动细调：自适应、时长、灵敏度、低音范围" else "Fine-tune: adaptive, duration, sensitivity, bass range"
+    // ---- r16 设置精简：合并后的档位 ----
+    val frostLevel get() = if (zh) "毛玻璃厚度" else "Frost thickness"
+    val frostLevelLight get() = if (zh) "轻薄" else "Light"
+    val frostLevelStd get() = if (zh) "标准" else "Standard"
+    val frostLevelHeavy get() = if (zh) "厚重" else "Heavy"
+    val bgBlurLevel get() = if (zh) "背景模糊" else "Background blur"
+    val bgBlurLevelOff get() = if (zh) "关闭" else "Off"
+    val bgBlurLevelSlight get() = if (zh) "轻微" else "Slight"
+    val bgBlurLevelStd get() = if (zh) "标准" else "Standard"
+    val rowContent get() = if (zh) "列表行内容" else "Row content"
+    val rowContentSimple get() = if (zh) "简洁" else "Simple"
+    val rowContentStd get() = if (zh) "标准" else "Standard"
+    val rowContentFull get() = if (zh) "完整" else "Full"
+    val rowContentSimpleNote get() = if (zh) "只显示歌名" else "Song title only"
+    val rowContentStdNote get() = if (zh) "封面 + 歌名 + 歌手" else "Cover, title and artist"
+    val rowContentFullNote get() = if (zh) "再加上所属歌单与点赞角标" else "Plus playlist tags and like badge"
+    val customCombo get() = if (zh) "当前是旧版的自定义组合，点选一档即可切换" else "Using a custom combination from an older version; pick one to switch"
+    val topBarLevel get() = if (zh) "上栏" else "Top bar"
+    val topBarFull get() = if (zh) "完整" else "Full"
+    val topBarSimple get() = if (zh) "简洁" else "Simple"
+    val topBarImmersive get() = if (zh) "沉浸" else "Immersive"
+    val topBarFullNote get() = if (zh) "搜索框常驻，显示排序选项" else "Search bar always shown, sort options visible"
+    val topBarSimpleNote get() = if (zh) "点标题展开搜索，不显示排序" else "Tap the title to search; no sort row"
+    val topBarImmersiveNote get() = if (zh) "在简洁基础上，静止时上栏淡到全透明，碰一下即回" else "Like Simple, and the bar fades out when idle; touch to bring it back"
+    val motionLevel get() = if (zh) "动效" else "Motion"
+    val motionCalm get() = if (zh) "克制" else "Calm"
+    val motionSpringy get() = if (zh) "灵动" else "Springy"
+    val motionPhysical get() = if (zh) "灵动+物理" else "Springy + physics"
+    val motionCalmNote get() = if (zh) "标准过渡，封面不随传感器和鼓点动" else "Standard transitions; the cover stays still"
+    val motionSpringyNote get() = if (zh) "按钮、列表、卡片与面板采用更有弹性的过渡" else "Buttons, lists, cards and sheets use more elastic transitions"
+    val motionPhysicalNote get() = if (zh) "再加上倾斜频谱、摇动封面、封面随鼓点轻跳" else "Plus tilting spectrum, shakeable cover and a cover bounce on each kick"
+
+    val moreBass get() = if (zh) "震动细调：自适应、同步" else "Fine-tune: adaptive, sync"
     val haptics get() = if (zh) "触感反馈" else "Haptic feedback"
     val hapticsNote get() = if (zh) "按键、切歌、拖动滚动条时轻微震动" else "A light buzz on taps, track changes and scrubbing"
     val hapticsDrag get() = if (zh) "拖动刻度震动" else "Scrub haptics"
@@ -461,6 +493,8 @@ object L {
     val springyMotion get() = if (zh) "灵动动效" else "Springy motion"
     val springyMotionNote get() = if (zh) "按钮、列表、卡片与面板采用更有弹性的过渡" else "Buttons, lists, cards and sheets use more elastic transitions"
     val bassMotor get() = if (zh) "音律震动" else "Rhythm haptics"
+    val coverBeat get() = if (zh) "封面随节拍跳动" else "Cover pulses to the beat"
+    val coverBeatNote get() = if (zh) "鼓点时封面轻跳、频谱开着时被波顶起；关掉则封面完全静止" else "The cover hops on kicks and rides the spectrum wave; off keeps it still"
     val bassMotorNote get() = if (zh) "跟随低频节奏轻微震动，幅度随鼓点强弱变化" else "Light vibration following the bass line; amplitude tracks the drums"
     val vibStrength get() = if (zh) "震动强度" else "Vibration strength"
     val vibLightTap get() = if (zh) "轻点" else "Light tap"
@@ -603,4 +637,6 @@ val com.iris.music.data.StatRange.title: String
         com.iris.music.data.StatRange.MONTH -> L.rangeThisMonth
         com.iris.music.data.StatRange.YEAR -> L.rangeThisYear
         com.iris.music.data.StatRange.ALL -> L.rangeAllTime
+    
     }
+

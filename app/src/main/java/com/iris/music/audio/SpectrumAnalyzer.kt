@@ -343,6 +343,44 @@ object SpectrumAnalyzer : TeeAudioProcessor.AudioBufferSink {
     val midDbRing = FloatArray(RING)
     val highDbRing = FloatArray(RING)
     val totalDbRing = FloatArray(RING)
+
+    // ---- r17：宽频节奏通量（吉他扫弦、钢琴和弦、军鼓、拍手等不在低音区的节奏）----
+    // 150Hz–12kHz 逐 bin 的 log 幅值正向增量，减的是上一帧相邻 3 bin 的最大值（superflux 做法，
+    // 压掉颤音、滑音这类「频率挪一点」的假起拍）。取各 bin 平均，按帧写环形缓冲，与 dB 环同一帧号。
+    /** 全段通量（150Hz–12kHz） */
+    val fluxRing = FloatArray(RING)
+    /** 高频段通量（4–12kHz），用来区分踩镲类（脆）与扫弦/军鼓类（实） */
+    val fluxHighRing = FloatArray(RING)
+    private var prevLog = FloatArray(0)
+    private var curLog = FloatArray(0)
+
+    private fun computeFlux(slot: Int) {
+        val binHz = sampleRate.toFloat() / FFT_SIZE
+        val lo = (150f / binHz).toInt().coerceAtLeast(1)
+        val hi = (minOf(12000f, sampleRate * 0.45f) / binHz).toInt().coerceAtMost(FFT_SIZE / 2)
+        val hb = (4000f / binHz).toInt().coerceIn(lo, hi)
+        val n = hi - lo
+        if (n <= 2) { fluxRing[slot] = 0f; fluxHighRing[slot] = 0f; return }
+        if (curLog.size != n) { curLog = FloatArray(n); prevLog = FloatArray(n) }
+        val norm = 1f / (FFT_SIZE / 4f)
+        for (k in 0 until n) {
+            val i = lo + k
+            curLog[k] = kotlin.math.ln(1f + FLUX_GAIN * hypot(re[i], im[i]) * norm)
+        }
+        var all = 0f; var high = 0f
+        for (k in 0 until n) {
+            var pm = prevLog[k]
+            if (k > 0 && prevLog[k - 1] > pm) pm = prevLog[k - 1]
+            if (k < n - 1 && prevLog[k + 1] > pm) pm = prevLog[k + 1]
+            val d = curLog[k] - pm
+            if (d > 0f) { all += d; if (lo + k >= hb) high += d }
+        }
+        fluxRing[slot] = all / n
+        fluxHighRing[slot] = if (hi > hb) high / (hi - hb) else 0f
+        val t = prevLog; prevLog = curLog; curLog = t
+    }
+    /** log 压缩前的增益：让 −60dB 的细节也有分量，又不让最响的 bin 独占 */
+    private const val FLUX_GAIN = 1000f
     /** 一帧时长（ms），随采样率 */
     @Volatile var frameMs: Float = 512f * 1000f / 44100f
         private set
@@ -569,6 +607,7 @@ object SpectrumAnalyzer : TeeAudioProcessor.AudioBufferSink {
             midDbRing[slot] = db(accMid * inv)
             highDbRing[slot] = db(accHigh * inv)
             totalDbRing[slot] = db(accAll * inv)
+            computeFlux(slot)
             accKick = 0f; accMid = 0f; accHigh = 0f; accAll = 0f; accN = 0
         }
         // 先写环形缓冲再递增帧号（@Volatile 写），读线程看到新帧号时数据已就位

@@ -83,7 +83,7 @@ object SilenceSkipper {
     }
 
     private fun refreshSidechain() {
-        SpectrumAnalyzer.sidechainEnabled = enabled || BassHaptics.enabled
+        SpectrumAnalyzer.sidechainEnabled = enabled || BassHaptics.detecting
     }
 
     private val handler = Handler(Looper.getMainLooper())

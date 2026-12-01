@@ -255,6 +255,12 @@ fun MainScreen(
 
     // 库页列表状态：提升到根层级，滚动条挂在根 Box 上（保证钉在屏幕右缘）
     val libraryListState = rememberLazyListState()
+    // r14：首屏错峰浮现「已播过」标记提升到根层级（Crossfade 之外）。
+    // 原先放在 LibraryPage 里用 rememberSaveable——但 LibraryPage 在 Crossfade(layout) 与 Pager 之内，
+    // 切到卡片/堆叠/唱片墙时整棵子树被移除，保存值随之丢弃；切回列表又是 false，错峰重播：
+    // 前 14 行一进入组合就从透明开始、等 index×28ms 再 460ms 淡入。用户切回后马上上滑，
+    // 新滚进视口的行都还是透明的——即「切回列表下滑，下方列表消失」。
+    val libraryRevealDone = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // r12：播放页点歌手名 → 回库页、搜索词设为歌手名并展开搜索框（一次性请求，库页消费后清掉）
     var librarySearchRequest by remember { mutableStateOf(false) }
     val onArtistSearch: (String) -> Unit = { a ->
@@ -305,11 +311,16 @@ fun MainScreen(
                 animationSpec = if (IrisMotion.jelly) IrisMotion.appear() else tween(420, easing = IrisEase.standard),
                 label = "layoutSwitch"
             ) { layout ->
+            // r14：交叉淡化期间新旧两层同时在场，只让目标层录进共享的 pageBackdrop。
+            // 两层都录同一个 GraphicsLayer 时谁后画谁覆盖：淡出中的卡片层只要重绘一次，
+            // 列表那层引用的背板就变成卡片内容，淡化结束卡片被移除后列表层画的是失效的录制，
+            // 直到它自己下次整体重绘（滚动只重绘列表子层，不会触发），表现为列表区域空白。
+            val recordPage = glass && layout == state.layout
             if (layout.isDeck) {
                 SongDeck(
                     state = state,
                     colors = colors,
-                    modifier = if (glass) Modifier.irisBackdropSource(pageBackdrop) else Modifier,
+                    modifier = if (recordPage) Modifier.irisBackdropSource(pageBackdrop) else Modifier,
                     onToggle = onToggle,
                     onPrev = onPrev,
                     onNext = onNext,
@@ -333,7 +344,7 @@ fun MainScreen(
                 state = pagerState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (glass) Modifier.irisBackdropSource(pageBackdrop) else Modifier)
+                    .then(if (recordPage) Modifier.irisBackdropSource(pageBackdrop) else Modifier)
             ) { page ->
                 when (page) {
                     0 -> LibraryPage(
@@ -354,6 +365,7 @@ onOpenPlaylists = { showPlaylists = true },
                          onSortDirection = viewModel::setSortDirection,
                          onAddToPlaylist = { song -> pendingAddSong = song },
                         scrollerDragging = scrollerDragging,
+                        firstRevealDone = libraryRevealDone,
                         showCount = showCountLabel,
                         openSearchRequest = librarySearchRequest,
                         onOpenSearchConsumed = { librarySearchRequest = false }
@@ -701,18 +713,27 @@ private fun LibraryPage(
     onSortOrder: (SortOrder) -> Unit,
     onSortDirection: (SortDirection) -> Unit,
     onAddToPlaylist: (Song) -> Unit,
+    /** 首屏错峰是否已播过（根层级持有，见 MainScreen 的 libraryRevealDone） */
+    firstRevealDone: androidx.compose.runtime.MutableState<Boolean>,
     showCount: Boolean = true,
     /** r12：外部（播放页点歌手）请求展开搜索框；消费后回调清掉 */
     openSearchRequest: Boolean = false,
     onOpenSearchConsumed: () -> Unit = {}
 ) {
-    // 首屏入场只播一次：列表第一次有内容后 1.2s 标记完成（rememberSaveable：转屏不重播）
-    val firstRevealDone = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // 首屏入场只播一次：列表第一次有内容后 1.2s 标记完成（状态在根层级：转屏、切排布都不重播）
     LaunchedEffect(state.queue.isNotEmpty()) {
         if (state.queue.isNotEmpty() && !firstRevealDone.value) {
             kotlinx.coroutines.delay(1200)
             firstRevealDone.value = true
         }
+    }
+    // r14：错峰只属于「冷启动第一眼」。用户一开始滚动就立即收尾，
+    // 之后滚进视口的行直接显示，不再从透明等延迟（否则下方新行会空一段）。
+    LaunchedEffect(listState) {
+        if (firstRevealDone.value) return@LaunchedEffect
+        snapshotFlow { listState.isScrollInProgress }
+            .first { it }
+        firstRevealDone.value = true
     }
     // 上栏高度（px）与当前偏移：上滑跟手滑出屏幕，下滑从任意位置随时拉回
     val density = LocalDensity.current
@@ -1518,6 +1539,7 @@ private fun PlayerPage(
 visualizerEnabled = state.visualizerEnabled,
                    tiltSpectrum = state.tiltSpectrum,
                    coverShakeEnabled = state.coverShake,
+                   coverBeatPulse = state.coverBeatPulse,
                    coverLyricEnabled = state.coverLyric,
                                       coverLyricLines = state.coverLyricLines,
                    onToggleVisualizer = { viewModel.setVisualizerEnabled(!state.visualizerEnabled) },
@@ -2269,12 +2291,17 @@ private fun SongRow(
             .padding(start = 14.dp, end = 14.dp, top = vPad, bottom = vPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 左侧槽位：当前播放行显示主色胶囊（动画生长），非播放行显示序号
-        Box(
-            Modifier.width(22.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (active) {
+        // r18d：去掉序号。左侧槽位只在当前播放行展开（宽度随动效生长），放主色胶囊；其余行不占位
+        val slotW by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (active) 14.dp else 0.dp,
+            animationSpec = IrisMotion.moveDp(),
+            label = "rowSlotW"
+        )
+        if (slotW > 0.5.dp) {
+            Box(
+                Modifier.width(slotW),
+                contentAlignment = Alignment.CenterStart
+            ) {
                 Box(
                     Modifier
                         .width(4.dp)
@@ -2282,17 +2309,8 @@ private fun SongRow(
                         .clip(RoundedCornerShape(2.dp))
                         .background(colors.primary)
                 )
-            } else {
-                Text(
-                    "${index + 1}",
-                    color = colors.subText,
-                    fontSize = if (rowSize == 0) 10.sp else 11.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
-                )
             }
         }
-        Spacer(Modifier.width(10.dp))
         if (showCover) {
             SongArtwork(
                 filePath = song.filePath,

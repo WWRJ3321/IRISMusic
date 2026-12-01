@@ -22,7 +22,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +36,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 /**
  * 摇晃检测 + 弹簧物理，产出封面应施加的 rotationZ（度）与平移（px）。
@@ -234,4 +238,103 @@ fun Modifier.coverShake(shake: CoverShake, scale: Float = 1f): Modifier = graphi
     rotationZ = shake.rotationZ
     translationX = shake.translationX
     translationY = shake.translationY
+}
+
+/**
+ * r14：封面随节拍（底鼓）跳动。
+ * 复用 [com.iris.music.audio.BassHaptics] 的底鼓检测事件（已按输出延迟对齐出声时刻），
+ * 不另写检测。每下鼓点 1.00→[BEAT_PEAK] 快速起跳、再减速回落；暂停 / 关闭时归位且不收集。
+ * 返回的 Animatable 只在 graphicsLayer（绘制阶段）读取，不触发重组。
+ */
+@Composable
+fun rememberBeatPulse(active: Boolean): Animatable<Float, *> {
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(active) {
+        if (!active) { pulse.snapTo(1f); return@LaunchedEffect }
+        val start = com.iris.music.audio.BassHaptics.kick.value
+        com.iris.music.audio.BassHaptics.kick.collectLatest { n ->
+            if (n == start) return@collectLatest
+            // collectLatest：上一下没回落完新鼓点又到，取消旧动画、从当前值再起跳
+            pulse.animateTo(BEAT_PEAK, tween(IrisDur.BEAT, easing = IrisEase.standard))
+            pulse.animateTo(1f, tween(IrisDur.SHORT, easing = IrisEase.emphasized))
+        }
+    }
+    return pulse
+}
+
+/** 动画进度峰值（内部量纲，仅用于插值） */
+private const val BEAT_PEAK = 1.04f
+/** r18b：Ben 要求封面不缩放——节拍改为向上轻跳，峰值位移 */
+private val BEAT_HOP = 5.dp
+
+/** 把节拍跳动应用到封面：只做向上的小跳（不缩放、不发光不闪），与「频谱顶封面」同一方向 */
+fun Modifier.beatPulse(pulse: Animatable<Float, *>): Modifier = graphicsLayer {
+    val t = ((pulse.value - 1f) / (BEAT_PEAK - 1f)).coerceIn(0f, 1f)
+    translationY = -BEAT_HOP.toPx() * t
+}
+
+/**
+ * r16：频谱顶封面。封面「坐」在频谱柱上：柱子的峰帽冲过 [BUMP_FROM] 就碰到封面底边，
+ * 把封面往上顶；柱子上升的速度传给封面，于是会顶起后再多跳一点，然后受重力落回。
+ * 只在竖屏 + 可视化开启 + 活动卡时运行；关闭时平滑落回 0 并停帧循环。
+ * 返回值为向上的位移（px），由 [Modifier.spectrumBump] 应用。
+ */
+@Composable
+fun rememberSpectrumBump(active: Boolean): androidx.compose.runtime.State<Float> {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val liftMaxPx = with(density) { BUMP_LIFT_MAX.toPx() }
+    val gravityPx = with(density) { BUMP_GRAVITY.toPx() }   // px / 帧²（60fps 基准）
+    val y = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        var v = 0f
+        var lastContact = 0f
+        var last = 0L
+        while (true) {
+            val keepGoing = withFrameNanos { now ->
+                val dt = if (last == 0L) 1f else ((now - last) / 16_666_667f).coerceIn(0.2f, 3f)
+                last = now
+                val raw = if (active) com.iris.music.ui.SpectrumContact.top else 0f
+                val contact = ((raw - BUMP_FROM) / (1f - BUMP_FROM)).coerceIn(0f, 1f) * liftMaxPx
+                var cy = y.floatValue
+                if (contact >= cy) {
+                    // 被顶：贴着柱顶走，并继承柱子上升速度（打折，避免飞太高）
+                    val push = ((contact - lastContact) / dt).coerceAtLeast(0f) * BUMP_TRANSFER
+                    cy = contact
+                    v = maxOf(v, push)
+                } else {
+                    v -= gravityPx * dt
+                }
+                cy += v * dt
+                if (cy <= contact) { cy = contact; if (v < 0f) v = 0f }
+                cy = cy.coerceIn(0f, liftMaxPx * 1.6f)
+                lastContact = contact
+                y.floatValue = cy
+                // 关闭后落到底、速度归零即停帧循环
+                active || cy > 0.01f || v > 0.01f
+            }
+            if (!keepGoing) { y.floatValue = 0f; break }
+        }
+    }
+    // r18b：开启时封面整体下沉一点、坐到频谱上，被顶起时才像被波推上去；关闭时平滑回原位
+    val drop = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (active) with(density) { BUMP_REST_DROP.toPx() } else 0f,
+        animationSpec = IrisMotion.move(),
+        label = "bumpRestDrop"
+    )
+    return remember { androidx.compose.runtime.derivedStateOf { y.floatValue - drop.value } }
+}
+
+/** r18b：开启时封面静止位置下沉量（自定，待 Ben 确认） */
+private val BUMP_REST_DROP = 6.dp
+/** 柱子峰帽超过此比例才算碰到封面（下面隔着歌名区，低柱子够不着） */
+private const val BUMP_FROM = 0.72f
+/** 被顶到最高时的位移：克制，封面不离卡 */
+private val BUMP_LIFT_MAX = 10.dp
+/** 重力：约 0.35 秒落回 */
+private val BUMP_GRAVITY = 0.32.dp
+/** 柱子上升速度传给封面的比例 */
+private const val BUMP_TRANSFER = 0.7f
+
+fun Modifier.spectrumBump(lift: androidx.compose.runtime.State<Float>): Modifier = graphicsLayer {
+    translationY = -lift.value
 }

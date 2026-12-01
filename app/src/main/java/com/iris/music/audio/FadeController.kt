@@ -20,6 +20,7 @@ package com.iris.music.audio
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import kotlin.math.abs
 
@@ -54,8 +55,18 @@ object FadeController {
     /** 40ms ≈ 25Hz，足够平滑，开销可忽略 */
     private const val TICK_MS = 40L
 
-    /** 空闲（没在播放、也没有渐变在进行）时降频轮询 */
+    /** 空闲（没在播放、也没有渐变在进行）时降频轮询；连续空闲满 [IDLE_STOP_TICKS] 拍后彻底停掉，
+     *  由播放状态回调或 requestPlay/requestPause 重新唤起（v5.0.1：去掉常驻 ticker） */
     private const val IDLE_TICK_MS = 250L
+    private const val IDLE_STOP_TICKS = 8
+    private var idleTicks = 0
+
+    /** 播放状态一变就唤醒 ticker：覆盖 MediaSession / 音频焦点 / 播完停止等不经过 requestPlay 的路径 */
+    private val stateListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = kick()
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = kick()
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = kick()
+    }
 
     /** 关闭渐变时保留的防爆音渐入时长 */
     private const val ANTI_POP_MS = 150f
@@ -93,7 +104,9 @@ object FadeController {
     private var playStartStamp = 0L
 
     fun attach(p: ExoPlayer) {
+        player?.removeListener(stateListener)
         player = p
+        p.addListener(stateListener)
         gate = 1f
         gateRising = true
         pausePending = false
@@ -108,6 +121,7 @@ object FadeController {
 
     fun release() {
         handler.removeCallbacks(ticker)
+        player?.removeListener(stateListener)
         player = null
     }
 
@@ -159,9 +173,11 @@ object FadeController {
         } else {
             player?.volume = 1f
         }
+        kick()
     }
 
     private fun kick() {
+        idleTicks = 0
         handler.removeCallbacks(ticker)
         handler.post(ticker)
     }
@@ -207,9 +223,16 @@ object FadeController {
 
             val target = targetVolume(p)
             if (abs(p.volume - target) > 0.004f) p.volume = target
-            if (p.isPlaying) busy = true
+            // playWhenReady=true 但还没出声（缓冲/起播准备期）也要保持高频，等首帧出声做渐入
+            if (p.isPlaying || p.playWhenReady || pausePending) busy = true
 
-            handler.postDelayed(this, if (busy) TICK_MS else IDLE_TICK_MS)
+            if (busy) {
+                idleTicks = 0
+                handler.postDelayed(this, TICK_MS)
+            } else if (++idleTicks < IDLE_STOP_TICKS) {
+                handler.postDelayed(this, IDLE_TICK_MS)
+            }
+            // 否则停表：音量已落在目标值，下次状态变化由 stateListener / request* 唤醒
         }
     }
 

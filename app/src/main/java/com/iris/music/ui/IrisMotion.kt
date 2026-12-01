@@ -144,6 +144,10 @@ object IrisDur {
     const val SHORT = 180
     const val MEDIUM = 320
     const val LONG = 440
+    /** 节拍跳动的起跳段：要快到「跟得上鼓点」，回落走 SHORT + emphasized 减速 */
+    const val BEAT = 70
+    /** 追赶 250ms 进度轮询的线性插值时长（略长于轮询间隔，衔接不停顿） */
+    const val POLL_FOLLOW = 260
 }
 
 /** [irisPressable] 的触感强度档位，对应 [Haptics] 的三档。 */

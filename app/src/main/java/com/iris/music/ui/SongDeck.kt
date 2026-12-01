@@ -912,6 +912,7 @@ private fun DeckCarousel(
                         vizAlpha = 0f,
                         shake = rememberShakeState(false),
                         coverLyricEnabled = state.coverLyric,
+                        beatPulse = state.coverBeatPulse && state.isPlaying && page == state.currentIndex,
                                                 coverLyricLines = state.coverLyricLines,
                         coverLyricFull = state.coverLyricFull,
                         interactive = page == state.currentIndex,
@@ -1347,6 +1348,7 @@ private fun DeckStack(
                             vizAlpha = 0f,
                             shake = rememberShakeState(false),
                             coverLyricEnabled = state.coverLyric,
+                            beatPulse = state.coverBeatPulse && state.isPlaying && d == 0,
                                                         coverLyricLines = state.coverLyricLines,
                             coverLyricFull = state.coverLyricFull,
                             interactive = d == 0,
@@ -1562,24 +1564,20 @@ private fun CompactSongRow(
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 左侧 22dp 槽位：普通行放序号，播放行放跳动条
-        Box(
-            Modifier.width(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (active) {
+        // r18d：去掉序号。只有播放行展开槽位放跳动条，其余行不占位
+        val slotW by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (active) 30.dp else 0.dp,
+            animationSpec = IrisMotion.moveDp(),
+            label = "deckSlotW"
+        )
+        if (slotW > 0.5.dp) {
+            Box(
+                Modifier.width(slotW),
+                contentAlignment = Alignment.CenterStart
+            ) {
                 CompactBarsIndicator(playing = playing, color = colors.primary.readableOn(colors.row, 3.2f))
-            } else {
-                Text(
-                    "${index + 1}",
-                    color = colors.subText,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
-                )
             }
         }
-        Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 song.title,
@@ -1843,6 +1841,7 @@ private fun DeckCard(
             visualizerEnabled = state.visualizerEnabled,
 tiltSpectrum = state.tiltSpectrum,
              coverShakeEnabled = state.coverShake,
+             coverBeatPulse = state.coverBeatPulse,
              coverLyricEnabled = state.coverLyric,
                           coverLyricLines = state.coverLyricLines,
              coverLyricFull = state.coverLyricFull,

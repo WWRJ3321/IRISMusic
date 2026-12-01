@@ -48,6 +48,7 @@ import com.iris.music.audio.TrackGain
 import com.iris.music.audio.VirtualBass
 import com.iris.music.audio.VirtualSurround
 import com.iris.music.data.ListenStats
+import com.iris.music.data.PlayHistory
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -85,6 +86,13 @@ class MusicService : MediaSessionService() {
     private val tickHandler = Handler(Looper.getMainLooper())
     private var tickingSongId = -1L
     private var tickAnchorMs = 0L
+
+    // 播放计数（v5.0.1 从 PlayerViewModel 挪来）：计数权威在服务，界面被回收、
+    // 只用通知栏/耳机/车机听歌时也不再漏计。口径与旧实现一致——切到另一首时结算上一首
+    // 的实际收听时长交给 PlayHistory（≥30s 且过完播线才算一次播放），单曲循环不重复计。
+    private var countSongId = -1L
+    private var countAccumMs = 0L
+    private var countDurMs = 0L
     private val statsTick = object : Runnable {
         override fun run() {
             settleListenTime()
@@ -108,8 +116,20 @@ class MusicService : MediaSessionService() {
             val delta = now - tickAnchorMs
             // 上限一个结算周期的两倍：设备睡眠期间 Handler 不跑，醒来后第一次结算
             // 会拿到一段巨大的 delta，那段时间其实没有在放。
-            if (delta in 1..(TICK_MS * 2)) ListenStats.add(tickingSongId, delta)
+            if (delta in 1..(TICK_MS * 2)) {
+                ListenStats.add(tickingSongId, delta)
+                if (tickingSongId == countSongId) countAccumMs += delta
+            }
         }
+
+        // 曲目换了：结算上一首的播放计数，开始记新曲
+        if (id >= 0 && id != countSongId) {
+            if (countSongId >= 0) PlayHistory.recordPlay(countSongId, countAccumMs, countDurMs)
+            countSongId = id
+            countAccumMs = 0L
+            countDurMs = 0L
+        }
+        if (id == countSongId && player.duration > 0) countDurMs = player.duration
 
         // 曲目变了或停了：先结清旧的（上面已做），再决定新的锚点
         tickingSongId = if (playing) id else -1L
@@ -267,6 +287,7 @@ class MusicService : MediaSessionService() {
 
         // 听歌时长统计：文件在服务进程里初始化（UI 进程那边也 init 一次，两边同路径）
         ListenStats.init(this)
+        PlayHistory.init(this)
 
         val sessionActivityPendingIntent = PendingIntent.getActivity(
             this,

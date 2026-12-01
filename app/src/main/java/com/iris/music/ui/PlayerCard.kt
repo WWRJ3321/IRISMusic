@@ -139,6 +139,8 @@ fun PlayerCard(
     tiltSpectrum: Boolean = false,
     /** 实验性：摇动手机封面跟着一晃一晃（duangduang） */
     coverShakeEnabled: Boolean = false,
+    /** r14：封面随节拍（底鼓）跳动开关 */
+    coverBeatPulse: Boolean = false,
     /** 封面左下角歌词开关（锁在封面上，换词时模糊渐隐渐出） */
     coverLyricEnabled: Boolean = false,
     /** 封面歌词同时显示几行：1=只有当前行，2/3=带上后续行并淡化 */
@@ -261,6 +263,7 @@ fun PlayerCard(
                     // 摇晃检测会误触发。整个物理效果横屏一律关掉。
                     shake = rememberShakeState(false),
                     coverLyricEnabled = coverLyricEnabled,
+                    beatPulse = coverBeatPulse && interactive && isPlaying,
                     coverLyricLines = coverLyricLines,
                     coverLyricFull = coverLyricFull,
                     interactive = interactive,
@@ -323,6 +326,8 @@ fun PlayerCard(
                     vizAlpha = vizT.value,
                     shake = shake,
                     coverLyricEnabled = coverLyricEnabled,
+                    beatPulse = coverBeatPulse && interactive && isPlaying,
+                    spectrumBump = visualizerEnabled && coverBeatPulse && interactive,  // r18c：顶封面也归「封面随节拍跳动」管，关了就完全不动
                     coverLyricLines = coverLyricLines,
                     coverLyricFull = coverLyricFull,
                     interactive = interactive,
@@ -393,6 +398,10 @@ internal fun PlayerCoverArt(
     vizAlpha: Float,
     shake: CoverShake,
     coverLyricEnabled: Boolean,
+    /** r14：封面随节拍跳动是否生效（调用方已算好：开关开 + 活动卡 + 正在播放） */
+    beatPulse: Boolean = false,
+    /** r16：频谱顶封面（调用方算好：竖屏 + 可视化开 + 活动卡） */
+    spectrumBump: Boolean = false,
     coverLyricLines: Int = 1,
     coverLyricFull: Boolean = false,
     interactive: Boolean,
@@ -402,8 +411,12 @@ internal fun PlayerCoverArt(
     corner: Dp = LocalCorners.current.item,
     modifier: Modifier = Modifier
 ) {
+    val beat = rememberBeatPulse(beatPulse)
+    val bump = rememberSpectrumBump(spectrumBump)
     Box(
         modifier = modifier
+            .spectrumBump(bump)
+            .beatPulse(beat)
             .coverShake(shake)
             .clip(RoundedCornerShape(corner))
             .background(Color.hsv(

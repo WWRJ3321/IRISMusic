@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
@@ -139,6 +140,30 @@ private const val SOLVE_LOCAL_PAD = 10
 
 /** 进墙后台预热门控：只预热离初始播放磁贴最近的这么多张，更远的交给按屏加载。 */
 private const val POSTER_WARM_MAX = 240
+
+/** 小于等于这个曲目数时唱片墙同步装箱（足够快，且首帧不空） */
+private const val WALL_SYNC_MAX = 400
+private val EMPTY_WALL = Triple(emptyList<WallTile>(), 0, 0)
+
+/** 唱片墙基础布局：纯计算，可在后台线程跑。只由队列 + 点赞集合 + 进墙时的播放次数快照决定。 */
+private fun computeWallLayout(queue: List<Song>, likedIds: Set<Long>): Triple<List<WallTile>, Int, Int> {
+    val n = queue.size
+    val colsIn = ceil(sqrt(n.toDouble())).toInt().coerceIn(8, 16)
+    val seed = queue.fold(1125899906842597L) { acc, s -> acc * 31 + s.id }
+    // 偏好分：点赞 +2，播放次数按 log 增长，收藏集合非空则归一化。
+    val pc = com.iris.music.data.PlayHistory.getPlayCounts()
+    val maxLiked = if (likedIds.isNotEmpty()) 2f else 0f
+    val maxPlay = (queue.maxOfOrNull { kotlin.math.ln(((pc[it.id] ?: 0) + 1).toDouble()).toFloat() } ?: 0f)
+    fun prefOf(i: Int): Float {
+        val song = queue.getOrNull(i) ?: return 0f
+        val likeScore = if (song.id in likedIds) 2f else 0f
+        val playScore = kotlin.math.ln(((pc[song.id] ?: 0) + 1).toDouble()).toFloat()
+        val norm = (if (maxLiked > 0f) likeScore / maxLiked else 0f) * 0.6f +
+                (if (maxPlay > 0f) playScore / maxPlay else 0f) * 0.4f
+        return norm
+    }
+    return packWall(n, colsIn, seed, ::prefOf)
+}
 
 /**
  * 四分方块装箱：画布划分为 cols×rows 的 2×2 方块网格，每个方块内按种子
@@ -951,25 +976,19 @@ private fun PosterWallBody(
         // （currentIndex/likedIds 现在是 PosterWallBody 的稳定参数，不再读 state）
         // 布局随队列与"点赞集合"重建：点赞变化会让该歌重排到更大卡（有整墙淡入过渡掩盖）。
         // 播放次数用"进墙快照"，避免切歌写库导致整墙重排跳动。
-        val (allTiles, rows, cols) = remember(queue, likedIds) {
-            val n = queue.size
-            val colsIn = ceil(sqrt(n.toDouble())).toInt().coerceIn(8, 16)
-            val seed = queue.fold(1125899906842597L) { acc, s -> acc * 31 + s.id }
-            // 偏好分：点赞 +2，播放次数按 log 增长，收藏集合非空则归一化。
-            val pc = com.iris.music.data.PlayHistory.getPlayCounts()
-            val maxLiked = if (likedIds.isNotEmpty()) 2f else 0f
-            val maxPlay = (queue.maxOfOrNull { kotlin.math.ln(((pc[it.id] ?: 0) + 1).toDouble()).toFloat() } ?: 0f)
-            fun prefOf(i: Int): Float {
-                val song = queue.getOrNull(i) ?: return 0f
-                val likeScore = if (song.id in likedIds) 2f else 0f
-                val playScore = kotlin.math.ln(((pc[song.id] ?: 0) + 1).toDouble()).toFloat()
-                val norm = (if (maxLiked > 0f) likeScore / maxLiked else 0f) * 0.6f +
-                        (if (maxPlay > 0f) playScore / maxPlay else 0f) * 0.4f
-                return norm
+        // v5.0.1：基础装箱挪出主线程。小队列（≤ WALL_SYNC_MAX）仍同步算，首帧即有墙、零闪；
+        // 大库在 Dispatchers.Default 算（含读播放次数快照），算好前沿用同一队列的上一份结果，
+        // 队列已换则先给空墙（整墙淡入过渡会盖住这一两帧），避免旧磁贴 idx 越界指向新队列。
+        val syncLayout = if (queue.size <= WALL_SYNC_MAX) remember(queue, likedIds) { computeWallLayout(queue, likedIds) } else null
+        val asyncLayout by produceState<Pair<List<Song>, Triple<List<WallTile>, Int, Int>>?>(null, queue, likedIds) {
+            if (queue.size > WALL_SYNC_MAX) {
+                val q = queue; val l = likedIds
+                value = q to withContext(Dispatchers.Default) { computeWallLayout(q, l) }
             }
-            val (tiles, r, realCols) = packWall(n, colsIn, seed, ::prefOf)
-            Triple(tiles, r, realCols)
         }
+        val (allTiles, rows, cols) = syncLayout
+            ?: asyncLayout?.takeIf { it.first === queue }?.second
+            ?: EMPTY_WALL
         val canvasW = cols * step
         val canvasH = if (rows > 0) rows * step else 0f
 
@@ -1654,69 +1673,6 @@ private fun PosterTile(
             // 跟手优化：拖动期间进度条显示本地即时值（不等播放器回写），
             // 松手才提交 seek。
             if (active) {
-            val dragPos = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
-            val progress by androidx.compose.runtime.produceState(
-                initialValue = 0f,
-                key1 = song.id, key2 = active
-            ) {
-                if (!active) return@produceState
-                while (true) {
-                    val d = globalDurationMs
-                    value = if (d > 0) (globalPositionMs.toFloat() / d).coerceIn(0f, 1f) else 0f
-                    kotlinx.coroutines.delay(250)
-                }
-            }
-            val shownProgress = if (dragPos.floatValue >= 0f) dragPos.floatValue else progress
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(0.85f)
-                    .height(16.dp) // 命中区：视觉 3dp，触摸放宽
-                    .pointerInput(active, song.id) {
-                        if (!active) return@pointerInput
-                        fun frac(x: Float) = (x / size.width).coerceIn(0f, 1f)
-                        // 点按直接跳；拖动期间实时预览（dragPos），松手提交
-                        detectTapGestures { pos -> onSeek(frac(pos.x)) }
-                    }
-                    .pointerInput(active, song.id) {
-                        if (!active) return@pointerInput
-                        fun frac(x: Float) = (x / size.width).coerceIn(0f, 1f)
-                        detectHorizontalDragGestures(
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                Haptics.drag(frac(change.position.x), globalDurationMs)
-                                dragPos.floatValue = frac(change.position.x)
-                            },
-                            onDragStart = { dragPos.floatValue = frac(it.x) },
-                            onDragEnd = {
-                                onSeek(dragPos.floatValue)
-                                dragPos.floatValue = -1f
-                            },
-                            onDragCancel = { dragPos.floatValue = -1f }
-                        )
-                    }
-            ) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height((3 * contentScale).dp)
-                        .background(Color.White.copy(alpha = 0.15f), IrisShape.item)
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(shownProgress)
-                            .height((3 * contentScale).dp)
-                            .background(
-                                if (active) Color.White.copy(alpha = 0.95f)
-                                else Color.Transparent,
-                                IrisShape.item
-                            )
-                    )
-                }
-            }
-            }
-            if (active) {
                 // 播放磁贴：多行歌词（上句 + 当前句放大高亮 + 下句们）+ 左下角控制
                 val lyricState by rememberPosterLyric(song)
                 val curIdx = lyricState?.currentIdx ?: 0
@@ -1816,14 +1772,24 @@ private fun PosterTile(
                             .fillMaxWidth()
                     )
                 }
+                // r16：底栏 = 左侧波浪进度条（占满剩余宽度）+ 右下角播放/暂停键。
+                // 海报墙只保留一个播放/暂停键：切歌靠拖动探索 + 点其它磁贴完成。
                 Row(
                     Modifier
                         .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
                         .padding(bottom = (2 * contentScale).dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 海报墙只保留一个播放/暂停键：切歌靠拖动探索 + 点其它磁贴完成，
-                    // 上一首/下一首在此布局下冗余，去掉后卡片更干净。
+                    PosterWaveProgress(
+                        songId = song.id,
+                        playing = posterIsPlaying.value,
+                        onSeek = onSeek,
+                        scale = contentScale,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = (4 * contentScale).dp, end = (6 * contentScale).dp)
+                    )
                     PlayPausePosterBtn(
                         isPlaying = posterIsPlaying.value,
                         onToggle = onToggle,
@@ -1875,6 +1841,112 @@ private const val POSTER_CAM_MAX = 1.6f
  * 0.05 → 在 0.63~1.19 的有效区间里约 12 档，跨档台阶肉眼几乎不可察。
  */
 private const val POSTER_SCALE_STEP = 0.05f
+
+/**
+ * r16：唱片墙播放磁贴的波浪进度条。已播放段是一条细正弦波（播放时缓慢向前流动，
+ * 暂停时振幅平滑收平成直线），未播放段是淡色直线。点按跳转，横拖实时预览、松手提交。
+ * 只做形变，不发光不闪。
+ */
+@Composable
+private fun PosterWaveProgress(
+    songId: Long,
+    playing: Boolean,
+    onSeek: (Float) -> Unit,
+    scale: Float,
+    modifier: Modifier = Modifier
+) {
+    val dragPos = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    val progress by androidx.compose.runtime.produceState(initialValue = 0f, key1 = songId) {
+        while (true) {
+            val d = globalDurationMs
+            value = if (d > 0) (globalPositionMs.toFloat() / d).coerceIn(0f, 1f) else 0f
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    // 平滑进度：250ms 轮询之间线性追赶，波浪前端不一格一格跳
+    val smooth = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = progress,
+        animationSpec = androidx.compose.animation.core.tween(IrisDur.POLL_FOLLOW, easing = androidx.compose.animation.core.LinearEasing),
+        label = "posterWaveProgress"
+    )
+    val amp = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (playing) 1f else 0f,
+        animationSpec = IrisMotion.move(),
+        label = "posterWaveAmp"
+    )
+    val phase = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        var last = 0L
+        while (true) withFrameNanos { now ->
+            if (last != 0L) phase.floatValue = (phase.floatValue + (now - last) / 1e9f * WAVE_SPEED) % (2f * kotlin.math.PI.toFloat())
+            last = now
+        }
+    }
+    androidx.compose.foundation.Canvas(
+        modifier
+            .height((20 * scale).dp) // 命中区放宽，视觉只有细线
+            .pointerInput(songId) {
+                fun frac(x: Float) = (x / size.width).coerceIn(0f, 1f)
+                detectTapGestures { pos -> onSeek(frac(pos.x)) }
+            }
+            .pointerInput(songId) {
+                fun frac(x: Float) = (x / size.width).coerceIn(0f, 1f)
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        Haptics.drag(frac(change.position.x), globalDurationMs)
+                        dragPos.floatValue = frac(change.position.x)
+                    },
+                    onDragStart = { dragPos.floatValue = frac(it.x) },
+                    onDragEnd = { onSeek(dragPos.floatValue); dragPos.floatValue = -1f },
+                    onDragCancel = { dragPos.floatValue = -1f }
+                )
+            }
+    ) {
+        val p = if (dragPos.floatValue >= 0f) dragPos.floatValue else smooth.value
+        val w = size.width
+        val cy = size.height / 2f
+        val stroke = (2.5f * scale).dp.toPx()
+        val split = w * p
+        // 未播放段：淡色直线
+        if (split < w) drawLine(
+            Color.White.copy(alpha = 0.22f),
+            androidx.compose.ui.geometry.Offset(split, cy),
+            androidx.compose.ui.geometry.Offset(w, cy),
+            strokeWidth = stroke,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        if (split <= 0.5f) return@Canvas
+        // 已播放段：正弦波，振幅随播放状态收放，末端 1/2 波长内收拢到中线，与直线自然接上
+        val a = (2.2f * scale).dp.toPx() * amp.value
+        val lambda = (11f * scale).dp.toPx()
+        val k = 2f * kotlin.math.PI.toFloat() / lambda
+        val path = androidx.compose.ui.graphics.Path()
+        val stepPx = 2f
+        var x = 0f
+        while (true) {
+            val xx = x.coerceAtMost(split)
+            val taper = ((split - xx) / (lambda / 2f)).coerceIn(0f, 1f)
+            val y = cy + a * taper * kotlin.math.sin(k * xx - phase.floatValue)
+            if (xx == 0f) path.moveTo(xx, y) else path.lineTo(xx, y)
+            if (xx >= split) break
+            x += stepPx
+        }
+        drawPath(
+            path,
+            Color.White.copy(alpha = 0.95f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
+    }
+}
+
+/** 波浪流动速度（弧度/秒）：约 1.3 秒流过一个波长，慢而柔 */
+private const val WAVE_SPEED = 4.8f
 
 @Composable
 private fun PlayPausePosterBtn(

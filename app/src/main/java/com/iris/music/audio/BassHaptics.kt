@@ -38,6 +38,11 @@ object BassHaptics {
 
     const val KEY_ENABLED = "bass_haptics_enabled"
     const val KEY_INTENSITY = "bass_haptics_intensity"
+    /** r18d：连续强度 0–100（取代三档 KEY_INTENSITY，旧值迁移：0→20 1→55 2→100） */
+    const val KEY_STRENGTH = "bass_haptics_strength"
+    fun migrateStrength(prefs: android.content.SharedPreferences): Int =
+        if (prefs.contains(KEY_STRENGTH)) prefs.getInt(KEY_STRENGTH, 55).coerceIn(0, 100)
+        else when (prefs.getInt(KEY_INTENSITY, 1)) { 0 -> 20; 2 -> 100; else -> 55 }
     /** 单次震动时长（ms），1-30，默认 20 */
     const val KEY_PULSE_MS = "bass_haptics_pulse_ms"
     /** 触发灵敏度 1-10，越大越容易触发 */
@@ -50,14 +55,32 @@ object BassHaptics {
     var enabled: Boolean = false
         private set
 
+    /** r14：封面随节拍跳动。与震动开关相互独立——只借用同一套底鼓检测，不震马达。 */
+    const val KEY_COVER_BEAT = "cover_beat_pulse"
+    @Volatile
+    var coverBeat: Boolean = false
+        private set
+
+    /** 检测器是否需要运行：震动或封面跳动任一开启 */
+    val detecting: Boolean get() = enabled || coverBeat
+
+    /**
+     * 底鼓事件序号：每命中一下底鼓 +1，在与震动相同的「输出延迟后」时刻发出（声画对齐）。
+     * UI 只在协程里 collect 它驱动 Animatable，不进 PlayerUiState、不触发重组。
+     */
+    private val _kick = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val kick: kotlinx.coroutines.flow.StateFlow<Long> = _kick
+
     /**
      * 震动强度档位：0=轻点 1=标准 2=重击。
      * 幅度直接指定（60/150/255），不用系统预定义 EFFECT_*——
      * 部分厂商 ROM 对预设波形映射非标准（实测有轻档反而重的机器）。
      */
     @Volatile
-    var intensity: Int = 1
+    var intensity: Int = 55
         private set
+    /** 强度 0–1 线性插值 */
+    private fun lerpS(level: Int, lo: Float, hi: Float) = lo + (hi - lo) * (level.coerceIn(0, 100) / 100f)
 
     /** 单次震动时长 ms，默认 20 */
     @Volatile
@@ -224,7 +247,8 @@ object BassHaptics {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         syncOffsetMs = prefs.getInt(KEY_SYNC_OFFSET, 0).coerceIn(-250, 250)
         enabled = prefs.getBoolean(KEY_ENABLED, false)
-        intensity = prefs.getInt(KEY_INTENSITY, 1).coerceIn(0, 2)
+        coverBeat = prefs.getBoolean(KEY_COVER_BEAT, false)
+        intensity = migrateStrength(prefs)
         pulseMs = prefs.getInt(KEY_PULSE_MS, 20).coerceIn(1, 30)
         sensitivity = prefs.getInt(KEY_SENSITIVITY, 5).coerceIn(1, 10)
         adaptive = prefs.getBoolean(KEY_ADAPTIVE, false)
@@ -238,20 +262,30 @@ object BassHaptics {
             context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
         refreshSidechain()
-        if (enabled) startPolling()
+        if (detecting) startPolling()
     }
 
     fun setEnabled(value: Boolean) {
         enabled = value
+        applyDetecting()
+    }
+
+    /** 封面随节拍跳动开关（独立于震动） */
+    fun setCoverBeat(value: Boolean) {
+        coverBeat = value
+        applyDetecting()
+    }
+
+    private fun applyDetecting() {
         refreshSidechain()
-        if (value) startPolling() else {
+        if (detecting) startPolling() else {
             handler.removeCallbacks(poll)
             handler.removeCallbacksAndMessages(fireToken)
         }
     }
 
     fun setIntensity(level: Int) {
-        intensity = level.coerceIn(0, 2)
+        intensity = level.coerceIn(0, 100)
     }
 
     /** 单次震动时长 ms，1-30 */
@@ -279,7 +313,7 @@ object BassHaptics {
     fun preview(level: Int) {
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
-        firePulse(v, Hit.LOW, level.coerceIn(0, 2))
+        firePulse(v, Hit.LOW, level.coerceIn(0, 100))
     }
 
     /**
@@ -312,10 +346,12 @@ object BassHaptics {
         // Composition 图元（API 30+）是唯一能同时做到"脆"和"有强弱"的 API：
         // 波形由厂商调校，scale 参数还能缩放力度。优先走它。
         val f = ampFactor.coerceIn(0f, 1f)
-        val levelScale = when (level) { 0 -> 0.62f; 1 -> 0.84f; else -> 1f }
-        val typeScale = if (hit == Hit.HIGH) 0.78f else 1f
-        // 下限 0.4：再低马达推不动，等于没震——这正是上一版"感觉不到脆震"的原因
-        val scale = (f * levelScale * typeScale).coerceIn(0.4f, 1f)
+        // r18d：强度滑条直接决定整体量级（0.28→1.0），单拍力度只在其上浮动 ±，
+        // 旧版三档被 0.4 下限和力度因子压扁，实测"没区别"。
+        val levelScale = lerpS(level, 0.28f, 1f)
+        val typeScale = if (hit == Hit.HIGH) 0.8f else 1f
+        val dyn = 0.6f + 0.4f * f
+        val scale = (levelScale * dyn * typeScale).coerceIn(0.2f, 1f)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val primitive = if (hit == Hit.HIGH) {
@@ -345,8 +381,8 @@ object BassHaptics {
         }
         // 兜底 oneShot：时长必须给够 12ms 以上，否则 LRA 根本推不动。
         // 这里不再使用用户的时长档——太短的值在这条路径上等于静音。
-        val base = when (level) { 0 -> 110; 1 -> 190; else -> 255 }
-        val amp = (base * f).toInt().coerceIn(60, 255)
+        val base = lerpS(level, 70f, 255f)
+        val amp = (base * (0.6f + 0.4f * f)).toInt().coerceIn(40, 255)
         val ms = if (hit == Hit.HIGH) 12L else 16L
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && v.hasAmplitudeControl()) {
@@ -365,13 +401,15 @@ object BassHaptics {
      */
     private fun fireLowThump(v: Vibrator, level: Int, durationMs: Int, ampFactor: Float) {
         val f = ampFactor.coerceIn(0f, 1f)
-        val base = when (level) { 0 -> 110; 1 -> 190; else -> 255 }
+        val base = lerpS(level, 60f, 255f)
+        // r18d：力度只在强度之上浮动，不再把弱档压到下限
         // 幅度下限 45：LRA 马达低于这个值基本推不动，设太低等于漏震。
         // 上一版放到 25 想拉开动态范围，结果弱击直接没感觉了。
-        val amp = (base * f).toInt().coerceIn(45, 255)
+        val amp = (base * (0.55f + 0.45f * f)).toInt().coerceIn(40, 255)
         // 底鼓时长：短档也要保底 8ms。马达有惯性，4ms 还没振起来就结束了，
         // 强弱对比要靠幅度做，不能靠把时长压到马达响应不了的区间。
-        val ms = durationMs.coerceIn(8, 60).toLong()
+        // r18d：强度也拉长/缩短底鼓时长（×0.7–1.4），比单靠幅度更能感到差别
+        val ms = (durationMs * lerpS(level, 0.7f, 1.4f)).toInt().coerceIn(8, 60).toLong()
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && v.hasAmplitudeControl() && ms > 28) {
                 // 长低音（808 拖尾）：前段满幅、后段半幅，做出"咚——"的下沉回落
@@ -403,7 +441,7 @@ object BassHaptics {
             }
         }
         // 强度档位作为整体轻重偏移（0 轻点整体降一档，2 重击整体升一档）
-        lv += (level - 1)
+        lv += when { level < 34 -> -1; level > 70 -> 1; else -> 0 }
         return when (lv.coerceIn(0, 2)) {
             0 -> VibrationEffect.EFFECT_TICK
             1 -> VibrationEffect.EFFECT_CLICK
@@ -412,8 +450,8 @@ object BassHaptics {
     }
 
     private fun refreshSidechain() {
-        SpectrumAnalyzer.sidechainEnabled = SilenceSkipper.enabled || enabled
-        SpectrumAnalyzer.hapticBands = enabled
+        SpectrumAnalyzer.sidechainEnabled = SilenceSkipper.enabled || detecting
+        SpectrumAnalyzer.hapticBands = detecting
     }
 
     private fun startPolling() {
@@ -430,7 +468,7 @@ object BassHaptics {
         lastLowAt = 0L; lastMidAt = 0L; lastHighAt = 0L
         lastPulseStrength = 0f
         warmup = 0
-        tL.pk = 0f; tM.pk = 0f; tH.pk = 0f
+        tL.pk = 0f; fluxPk = 0f; fluxMean = 0f
         refTotal = -200f
         lowAt = -1_000_000L; anyAt = -1_000_000L; anyStrength = 0f
         pendingMh = null; pendingMhAt = -1_000_000L
@@ -454,7 +492,25 @@ object BassHaptics {
     // 现在每路维护一个"近期大击打的典型上升量" pk（软上升、10s 衰减、单次计入封顶 26dB），
     // 只有上升量达到 pk 的 62% 以上才算重拍；整体响度低于近期峰值 12dB 视为安静段，不震。
     private class Track { var pk = 0f }
-    private val tL = Track(); private val tM = Track(); private val tH = Track()
+    private val tL = Track()
+    // r17：宽频节奏通量路（替代旧的中/高频 dB 上升判定——吉他、钢琴、军鼓的起拍在 dB 上往往只涨 3–6dB，
+    // 旧门槛 9dB 根本够不着，表现为「明明在弹节奏，手机干等着」）。
+    // 离线回放 5 首用户样曲：显著起拍命中率 40–68% → 55–81%，「≥1 秒没震但期间有 3 个以上显著起拍」
+    // 的空窗从合计 44 次降到 14 次；每秒震动数 2.0–2.8 → 2.1–3.2。
+    private var fluxPk = 0f
+    private var fluxMean = 0f
+    /** 通量起拍须达到近期大起拍的这个比例（灵敏度 5 档） */
+    private const val FLUX_RATIO = 0.55f
+    /** 通量起拍须高于背景均值的倍数：压掉持续铺底的小起伏 */
+    private const val FLUX_MEAN_MULT = 2.0f
+    /** 底鼓路的旁证：低音上涨不够"猛"时，须同时有宽频起拍（达 pk 的这个比例）才算鼓，
+     *  否则多半是贝斯换音，不是打击。离线：误震明显减少，漏震不增 */
+    private const val LOW_FLUX_GATE = 0.30f
+    /** 低音上涨达到近期大击打的这个比例，就不需要宽频旁证 */
+    private const val LOW_STRONG = 0.95f
+    /** 通量 pk 的衰减时间常数（ms）。r18：10s → 4s。芒种副歌后的轻段 pk 还停在副歌力度，
+     *  轻段起拍只有它的 1/4，空等 7 秒；4s 内就适应新段落。6 首离线：空窗 16 → 2 次 */
+    private const val FLUX_PK_DECAY_MS = 4_000f
     private var refTotal = -200f
     private var lowAt = -1_000_000L
     private var anyAt = -1_000_000L
@@ -493,7 +549,7 @@ object BassHaptics {
         return (AMP_MIN + (1f - AMP_MIN) * st + loudAdj).coerceIn(0.2f, 1f)
     }
 
-    private fun processFrame(v: Vibrator, f: Long, cur: Long, now: Long) {
+    private fun processFrame(v: Vibrator?, f: Long, cur: Long, now: Long) {
         val fm = SpectrumAnalyzer.frameMs
         val pkDecay = kotlin.math.exp(-fm / 10_000f)
         val live = warmup >= WARMUP_FRAMES
@@ -503,8 +559,13 @@ object BassHaptics {
         val totDb = ring(SpectrumAnalyzer.totalDbRing, onset)
         refTotal = maxOf(refTotal - fm / 1000f, totDb)
         val rL = riseAt(tL, SpectrumAnalyzer.kickDbRing, f, pkDecay)
-        val rM = riseAt(tM, SpectrumAnalyzer.midDbRing, f, pkDecay)
-        val rH = riseAt(tH, SpectrumAnalyzer.highDbRing, f, pkDecay)
+        // 通量：onset 帧须为局部峰；pk 软上升、10s 衰减（单次计入封顶 4×pk，防一次爆音把门槛抬飞）
+        val fx = SpectrumAnalyzer.fluxRing
+        val fo = ring(fx, onset)
+        val fluxPeak = fo > 0f && fo >= ring(fx, onset - 1) && fo >= ring(fx, f)
+        fluxPk *= kotlin.math.exp(-fm / FLUX_PK_DECAY_MS)
+        fluxMean += 0.02f * (fo - fluxMean)
+        if (fluxPeak && fo > fluxPk) fluxPk += 0.3f * (minOf(fo, 4f * fluxPk.coerceAtLeast(1e-3f)) - fluxPk)
         if (!live || totDb < refTotal - 12f) return
         // 灵敏度：5 档 = 55%；10 档 = 40%（更多）；1 档 = 67%（更少）。r11 由 62% 下调：r9 实机"太少"、r6"太多"，取中
         val ratio = 0.55f + (5 - sensitivity) * 0.03f
@@ -512,7 +573,13 @@ object BassHaptics {
         val fireAt = onsetAt + outputDelayMs()
 
         // ---- 底鼓 ----
-        if (rL >= maxOf(7f, ratio * tL.pk) && kickDb >= totDb - 15f && onsetAt - lowAt >= 170L) {
+        var lowOk = rL >= maxOf(7f, ratio * tL.pk) && kickDb >= totDb - 15f && onsetAt - lowAt >= 170L
+        if (lowOk && rL < LOW_STRONG * tL.pk) {
+            var near = 0f
+            for (k in onset - 2..f) near = maxOf(near, ring(fx, k))
+            lowOk = near >= LOW_FLUX_GATE * fluxPk
+        }
+        if (lowOk) {
             val rel = ((rL / tL.pk.coerceAtLeast(1f) - ratio) / 0.6f).coerceIn(0f, 1f)
             val weight = ((kickDb - totDb + 12f) / 12f).coerceIn(0f, 1f)
             val strength = 0.5f * rel + 0.5f * weight
@@ -526,24 +593,25 @@ object BassHaptics {
             val base = if (adaptive) (18f * (0.7f + 0.3f * strength)).toInt() else pulseMs
             handler.postAtTime({
                 val extra = ((sustainFrames(onset) * 2.5f - 10f) * 0.5f).coerceIn(0f, 15f).toInt()
-                firePulse(v, Hit.LOW, lv, (base + extra).coerceIn(8, 40), amp)
+                if (enabled && v != null) firePulse(v, Hit.LOW, lv, (base + extra).coerceIn(8, 40), amp)
+                if (coverBeat) _kick.value = _kick.value + 1
             }, fireToken, fireAt)
             return
         }
-        // ---- 敲击/军鼓/镲：底鼓后 300ms 起可补位（r9：600ms 把 永久の宴 这类底鼓被压、靠拍手/镲推动的电音全挡掉了）----
-        if (onsetAt - lowAt < 200L || onsetAt - anyAt < 170L) return
-        val mOk = rM >= maxOf(9f, 0.80f * tM.pk)
-        val hOk = rH >= maxOf(9f, 0.80f * tH.pk)
-        if (!mOk && !hOk) return
-        val sM = if (mOk) rM / tM.pk.coerceAtLeast(1f) else 0f
-        val sH = if (hOk) rH / tH.pk.coerceAtLeast(1f) else 0f
-        val isMid = sM >= sH
-        val sMh = (0.8f * ((if (isMid) sM else sH) - 0.80f) / 0.5f + 0.4f).coerceIn(0.3f, 1f)
+        if (!enabled || v == null) return // 封面跳动只认底鼓；震动关闭时中高频不必排队
+        // ---- 宽频节奏（扫弦/和弦/军鼓/拍手/镲）：底鼓后 110ms、任何一击后 120ms 起可补位（r18：150/170 → 110/120，十六分音符的扫弦也跟得上）----
+        if (onsetAt - lowAt < 110L || onsetAt - anyAt < 120L) return
+        val rf = FLUX_RATIO + (5 - sensitivity) * 0.03f
+        if (!fluxPeak || fo < rf * fluxPk || fo < FLUX_MEAN_MULT * fluxMean) return
+        val rel = fo / fluxPk.coerceAtLeast(1e-4f)
+        val sMh = (0.8f * (rel - rf) / 0.5f + 0.4f).coerceIn(0.3f, 1f)
+        // 高频占主导 → 脆的 tick（踩镲/拍手）；否则 click（扫弦、钢琴、军鼓）
+        val isHigh = ring(SpectrumAnalyzer.fluxHighRing, onset) > 1.3f * fo
         anyAt = onsetAt; anyStrength = sMh
-        val hit = if (isMid) Hit.MID else Hit.HIGH
+        val hit = if (isHigh) Hit.HIGH else Hit.MID
         val amp = ampFor(sMh)
         val lv = intensity
-        val dur = if (adaptive) ((if (isMid) 11f else 6f) * (0.7f + 0.3f * sMh)).toInt() else pulseMs
+        val dur = if (adaptive) ((if (isHigh) 6f else 11f) * (0.7f + 0.3f * sMh)).toInt() else pulseMs
         val r = Runnable { firePulse(v, hit, lv, dur, amp) }
         pendingMh = r; pendingMhAt = onsetAt
         handler.postAtTime(r, fireToken, fireAt)
@@ -551,9 +619,10 @@ object BassHaptics {
 
     private val poll = object : Runnable {
         override fun run() {
-            if (!enabled) { resetState(); return }
-            val v = vibrator ?: return
-            if (!v.hasVibrator()) return
+            if (!detecting) { resetState(); return }
+            // r14：无马达的机器也要跑检测（封面跳动），只是不发震动
+            val v = vibrator?.takeIf { it.hasVibrator() }
+            if (v == null && !coverBeat) return
             if (!SpectrumAnalyzer.isFresh()) {
                 resetState()
                 handler.postDelayed(this, 500L)

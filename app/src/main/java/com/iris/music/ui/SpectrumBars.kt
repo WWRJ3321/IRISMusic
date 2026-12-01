@@ -53,6 +53,15 @@ import com.iris.music.audio.SpectrumAnalyzer
 private const val TILT_GAIN = 0.85f
 
 /**
+ * r16：频谱柱「顶」到的最高点（0..1，取各柱峰帽最大值），供上方封面做顶起物理。
+ * 只由正在显示的 SpectrumBars 写，离开组合时归零。单线程（主线程帧回调）读写。
+ */
+object SpectrumContact {
+    var top = 0f
+        internal set
+}
+
+/**
  * 实时频谱条：从 [SpectrumAnalyzer] 拉取 FFT 结果并绘制成对称柱状图。
  *
  * 性能要点——不要把频谱数据放进 State：
@@ -115,6 +124,8 @@ fun SpectrumBars(
         onDispose { sm?.unregisterListener(listener) }
     }
 
+    DisposableEffect(Unit) { onDispose { SpectrumContact.top = 0f } }
+
     // 整体淡入淡出：开关切换与暂停时不硬切
     val alpha by animateFloatAsState(
         targetValue = if (playing) 1f else 0.35f,
@@ -157,10 +168,14 @@ fun SpectrumBars(
                         peak[i] = (peak[i] - peakVel[i] * dt).coerceAtLeast(level[i])
                     }
                 }
+                var mx = 0f
+                for (i in 0 until bands) if (peak[i] > mx) mx = peak[i]
+                SpectrumContact.top = mx
                 frameTick++
             }
             // 暂停且柱子与峰帽都已落到底：停止逐帧循环，挂起到恢复播放（旧版暂停后仍 60~120Hz 空转重绘）
             if (!playingState.value && level.all { it < 1e-3f } && peak.all { it < 1e-3f }) {
+                SpectrumContact.top = 0f
                 androidx.compose.runtime.snapshotFlow { playingState.value }.first { it }
                 lastNanos = 0L
             }
