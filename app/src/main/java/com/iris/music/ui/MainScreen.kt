@@ -192,17 +192,20 @@ fun MainScreen(
     val colors = if (colorAnim.value >= 1f) targetColors else mixedColors
     val pagerState = rememberPagerState(pageCount = { 2 })
     val glass = isLiquidGlass
+    // v5.1 r24：毛玻璃也走玻璃的取样背板（只模糊、不折射）。旧版毛玻璃用 Haze，
+    // 实机上歌词层/弹层只剩一层半透明染色、背后内容清清楚楚（haze 0.7 退化成 scrim）。
+    val sampled = glass || isFrostedGlass
 
     // 液态玻璃的取样背板：背景一层、页面内容一层。
     // 弹层（设置 / 均衡器）浮在页面之上，要同时折射这两层，
     // 才会出现"透过玻璃看见下面的卡片被压缩变形"这种真玻璃观感。
     val bgBackdrop = rememberIrisBackdrop()
     val pageBackdrop = rememberIrisBackdrop()
-    val pageBackdrops = remember(glass, bgBackdrop) {
-        if (glass) listOf(bgBackdrop) else emptyList()
+    val pageBackdrops = remember(sampled, bgBackdrop) {
+        if (sampled) listOf(bgBackdrop) else emptyList()
     }
-    val sheetBackdrops = remember(glass, bgBackdrop, pageBackdrop) {
-        if (glass) listOf(bgBackdrop, pageBackdrop) else emptyList()
+    val sheetBackdrops = remember(sampled, bgBackdrop, pageBackdrop) {
+        if (sampled) listOf(bgBackdrop, pageBackdrop) else emptyList()
     }
 
     // 均衡器弹层
@@ -282,6 +285,15 @@ fun MainScreen(
         showCountLabel = false
     }
 
+    // v5.1：封面平均色（卡片 ≤4% 混色）与毛玻璃共享模糊源
+    var coverTintTarget by remember { mutableStateOf<Color?>(null) }
+    val coverTintAnim by androidx.compose.animation.animateColorAsState(
+        coverTintTarget ?: Color.Transparent,
+        animationSpec = tween(1050, easing = androidx.compose.animation.core.EaseInOutSine),
+        label = "coverTint"
+    )
+    val coverTint = if (coverTintTarget == null && coverTintAnim.alpha < 0.01f) null else coverTintAnim
+
     Box(
         Modifier
             .fillMaxSize()
@@ -293,9 +305,11 @@ fun MainScreen(
             isDark = colors.isDark,
             blurRadius = state.bgBlur,
             customUri = state.customBackgroundUri,
-            modifier = if (glass) Modifier.irisBackdropSource(bgBackdrop) else Modifier
+            modifier = if (sampled) Modifier.irisBackdropSource(bgBackdrop) else Modifier,
+            onCoverTint = { coverTintTarget = it }
         )
 
+        CompositionLocalProvider(LocalCoverTint provides coverTint) {
         CompositionLocalProvider(LocalIrisBackdrops provides pageBackdrops) {
             // 卡片模式：整个 App 只剩一叠播放卡片，没有歌单页也没有上栏。
             // 不是"在 Pager 里加一页"，而是彻底替掉 Pager——两种结构的手势
@@ -315,7 +329,7 @@ fun MainScreen(
             // 两层都录同一个 GraphicsLayer 时谁后画谁覆盖：淡出中的卡片层只要重绘一次，
             // 列表那层引用的背板就变成卡片内容，淡化结束卡片被移除后列表层画的是失效的录制，
             // 直到它自己下次整体重绘（滚动只重绘列表子层，不会触发），表现为列表区域空白。
-            val recordPage = glass && layout == state.layout
+            val recordPage = sampled && layout == state.layout
             if (layout.isDeck) {
                 SongDeck(
                     state = state,
@@ -591,7 +605,8 @@ visible = scrollerVisible,
             }
         }
     }
-}
+        }
+    }
 
 /**
  * 曲库排序栏：上栏卡片的扩展行（与搜索框同级）。
@@ -799,8 +814,8 @@ private fun LibraryPage(
     // 上栏是歌单的兄弟节点，不在歌单的录制内容里，所以不会互相失效。
     val listBackdrop = rememberIrisBackdrop()
     val outerBackdrops = LocalIrisBackdrops.current
-    val barBackdrops = remember(glass, outerBackdrops, listBackdrop) {
-        if (glass) outerBackdrops + listBackdrop else emptyList()
+    val barBackdrops = remember(glass, frosted, outerBackdrops, listBackdrop) {
+        if (glass || frosted) outerBackdrops + listBackdrop else emptyList()
     }
 
     // 上栏隐藏行程：状态栏 + 间距 + 上栏实测高度。
@@ -1053,8 +1068,7 @@ private fun LibraryPage(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (glass) Modifier.irisBackdropSource(listBackdrop)
-                    else if (frosted) Modifier.haze(state = hazeState, style = HazeStyle(blurRadius = frostedBlur))
+                    if (glass || frosted) Modifier.irisBackdropSource(listBackdrop)
                     else Modifier
                 )
                 // 下拉位移作用在歌单本体上，整列跟着手指走。
@@ -1207,9 +1221,9 @@ private fun LibraryPage(
         // 玻璃模式下上栏走真折射（取样背景 + 歌单），不再叠 haze 与额外 tint
         val barTint = if (colors.isDark) Color.Black.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.5f)
         // 折射背板要在 Modifier 链外先算好：glassSurface 是 @Composable，不能写在 .then{} 里
-        val barGlass = if (glass) {
+        val barGlass = if (glass || frosted) {
             Modifier.glassSurface(
-                spec = GlassLevel.CARD.currentSpec(colors),
+                spec = if (glass) GlassLevel.CARD.currentSpec(colors) else GlassLevel.CARD.frostSpec(colors),
                 shape = IrisShape.item,
                 backdrops = barBackdrops
             )
@@ -1242,7 +1256,7 @@ private fun LibraryPage(
                     .padding(horizontal = 22.dp)
                     // 搜索框需要接收完整点击/拖动，不能由上栏外层统一消费触摸。
                      .then(
-                        if (glass) {
+                        if (glass || frosted) {
                             barGlass
                         } else if (frosted) {
                             Modifier.hazeChild(
@@ -1473,8 +1487,8 @@ private fun PlayerPage(
     // 歌词层是它的兄弟节点，取样方向单向，不会互相触发重绘。
     val cardBackdrop = rememberIrisBackdrop()
     val outerBackdrops = LocalIrisBackdrops.current
-    val lyricsBackdrops = remember(glass, outerBackdrops, cardBackdrop) {
-        if (glass) outerBackdrops + cardBackdrop else emptyList()
+    val lyricsBackdrops = remember(glass, frosted, outerBackdrops, cardBackdrop) {
+        if (glass || frosted) outerBackdrops + cardBackdrop else emptyList()
     }
 
     // 点击封面：弹出歌词层（内嵌优先，其次同名 .lrc）
@@ -1499,8 +1513,7 @@ private fun PlayerPage(
                     else Modifier.statusBarsPadding().navigationBarsPadding().padding(horizontal = 26.dp)
                 )
                 .then(
-                    if (glass) Modifier.irisBackdropSource(cardBackdrop)
-                    else if (frosted) Modifier.haze(state = lyricsHazeState, style = HazeStyle(blurRadius = frostedBlur))
+                    if (glass || frosted) Modifier.irisBackdropSource(cardBackdrop)
                     else Modifier
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1638,10 +1651,11 @@ internal fun LyricsOverlay(
     } else {
         if (colors.isDark) Color(0xB3121218) else Color(0xCCF4F4F8)
     }
-    val lyricsGlass = if (glass) {
+    val lyricsGlass = if (glass || frosted) {
         Modifier.glassSurface(
             // r13：歌词页模糊单独加大到 1.5 倍（用户：背后封面和卡片还看得太清，抢歌词）
-            spec = GlassLevel.SHEET.currentSpec(colors).let { it.copy(blur = it.blur * 1.5f) },
+            spec = (if (glass) GlassLevel.SHEET.currentSpec(colors) else GlassLevel.SHEET.frostSpec(colors))
+                .let { it.copy(blur = it.blur * 1.5f) },
             shape = RectangleShape,
             backdrops = backdrops
         )
@@ -1704,7 +1718,7 @@ internal fun LyricsOverlay(
         Modifier
             .fillMaxSize()
             .then(
-                if (glass) {
+                if (glass || frosted) {
                     lyricsGlass
                 } else if (frosted) {
                     Modifier.hazeChild(
@@ -2322,10 +2336,11 @@ private fun SongRow(
         }
         Column(Modifier.weight(1f)) {
             Text(song.title, color = lerp(colors.text, colors.primary.readableOn(colors.row, 3.2f), activeT),
-                fontSize = titleSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                fontSize = titleSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.irisMarquee(active))
             if (showArtist) {
                 Text(song.artist, color = colors.subText, fontSize = subSize,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.irisMarquee(active))
             }
         }
         // 右侧信息列限宽：不限宽时它先于 weight(1f) 的标题列测量，

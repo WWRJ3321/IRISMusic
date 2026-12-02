@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "IRIS Music"
 include(":app")
+include(":haptics-core")

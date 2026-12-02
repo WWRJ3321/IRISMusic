@@ -250,7 +250,7 @@ object L {
         if (zh) "拖动节点调节 · 点击空白新增 · 双击节点删除（$min-$max 个）"
         else "Drag nodes to adjust · tap empty space to add · double-tap to delete ($min–$max nodes)"
     val eqLoudnessCurve get() = if (zh) "等响曲线" else "Equal-loudness curve"
-    fun eqCompensation(v: String) = if (zh) "补偿强度 · $v%" else "Compensation · $v%"
+    fun eqCompensation(v: String) = if (zh) "补偿强度 · $v" else "Compensation · $v"
 
     // ==================== 听歌报告 ====================
     val reportTitle get() = if (zh) "听歌报告" else "Listening report"
@@ -365,7 +365,7 @@ object L {
     fun brightness(v: Int) = if (zh) "明度 · $v%" else "Brightness · $v%"
     val surfaceStyle get() = if (zh) "界面材质" else "Surface material"
     val surfaceSolidNote get() = if (zh) "实色：不透明卡片，对比强、最省电" else "Solid: opaque cards, strongest contrast, most efficient"
-    val surfaceFrostedNote get() = if (zh) "毛玻璃：上栏与歌词层背景模糊，卡片仍是实色" else "Frosted: top bar & lyrics blur the background, cards stay solid"
+    val surfaceFrostedNote get() = if (zh) "毛玻璃：弹层与上栏模糊，卡片半透明" else "Frosted: sheets & top bar blur, cards are translucent"
     val surfaceLiquidNote get() = if (zh) "液态玻璃：真折射取样 + 色散 + 镜面内缘，最费性能" else "Liquid glass: real refraction + dispersion + specular rim, most demanding"
     fun frostBlur(v: String) = if (zh) "模糊浓度 · $v" else "Blur strength · $v"
     val frostClear get() = if (zh) "清透：几乎能看清背后内容，最省电" else "Clear: background almost readable, most efficient"

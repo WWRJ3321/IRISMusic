@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.iris.music.ui.theme.BG_BLUR_DEFAULT
 import com.iris.music.ui.theme.IrisPalette
+import com.iris.music.ui.theme.isFrostedGlass
 import com.iris.music.ui.theme.isLiquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,7 +62,9 @@ fun AuroraBackground(
     isDark: Boolean = true,
     blurRadius: Float = BG_BLUR_DEFAULT,
     customUri: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 新图就绪时回传其平均色（v5.1 实色/毛玻璃卡片混色用），无图回传 null */
+    onCoverTint: (Color?) -> Unit = {}
 ) {
     // 不能用 remember(artworkPath)：那会在切歌瞬间把状态重置成 null，
     // 新封面解码完成前的几百毫秒背景退到霓虹光晕、解码完再淡入，看着就是"闪一下"。
@@ -71,6 +74,8 @@ fun AuroraBackground(
     // 已加载完成对应的"源标识"：自定义背景用 uri，否则用封面路径。
     var loadedSource by remember { mutableStateOf<String?>(null) }
     val glass = isLiquidGlass
+    // 毛玻璃卡片是半透明的，背景压得和实色一样暗会让卡片发灰；取玻璃与实色之间
+    val frosted = isFrostedGlass
     val context = LocalContext.current
 
     // 本次要显示的图源标识：自定义背景优先。
@@ -87,9 +92,11 @@ fun AuroraBackground(
         if (sourceKey == null) {
             blurBitmap = null
             loadedSource = null
+            onCoverTint(null)
         } else if (newBitmap != null) {
             blurBitmap = newBitmap
             loadedSource = sourceKey
+            onCoverTint(withContext(Dispatchers.Default) { averageColor(newBitmap) })
         } else if (!customUri.isNullOrBlank()) {
             // 自定义背景读取失败（如重启后 URI 权限失效）：清掉 loadedSource，
             // 让下一帧能回退到封面/光晕，而不是永远停在旧图。
@@ -97,6 +104,7 @@ fun AuroraBackground(
         } else {
             // 新歌确实没有封面：按设计回退霓虹光晕（旧实现会一直停在上一首的封面上）
             blurBitmap = null
+            onCoverTint(null)
             loadedSource = sourceKey
         }
     }
@@ -142,6 +150,9 @@ fun AuroraBackground(
                         // 否则遇到一张黑色专辑封面整页就废了，所以这里比深色高不少。
                         if (isDark) Color.Black.copy(alpha = 0.32f)
                         else Color.White.copy(alpha = 0.42f)
+                    } else if (frosted) {
+                        if (isDark) Color.Black.copy(alpha = 0.46f)
+                        else Color.White.copy(alpha = 0.48f)
                     } else {
                         if (isDark) Color.Black.copy(alpha = 0.62f)
                         else Color.White.copy(alpha = 0.55f)
@@ -214,3 +225,10 @@ private fun loadBackgroundBitmap(context: Context, uriStr: String): Bitmap? {
 }
 
 private const val BG_TARGET_PX = 1080
+/** 缩到 1×1 取平均色，不透明。失败返回 null */
+private fun averageColor(bmp: Bitmap): Color? = runCatching {
+    val one = Bitmap.createScaledBitmap(bmp, 1, 1, true)
+    val c = one.getPixel(0, 0)
+    if (one !== bmp) one.recycle()
+    Color(c or (0xFF shl 24))
+}.getOrNull()

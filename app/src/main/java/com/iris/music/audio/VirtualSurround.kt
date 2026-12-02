@@ -114,7 +114,24 @@ object VirtualSurround : BaseAudioProcessor() {
         apX1 = 0f; apY1 = 0f
     }
 
+    // v5.0.2：补上开关淡入淡出（其他增强都有，只有它开关瞬间可能"嗒"一声）。
+    // 单声道输入会变成两路输出，长度不同，那条路不走淡变。
+    private val declick = Declick()
+    private var lastOut: ByteBuffer? = null
+
     override fun queueInput(inputBuffer: ByteBuffer) {
+        val on = enabled
+        val fmt = inputAudioFormat
+        if (fmt.channelCount < 2 || !declick.transitioning(on)) { processImpl(inputBuffer, on); return }
+        val n = inputBuffer.remaining()
+        if (n == 0) return
+        declick.snapshot(inputBuffer)
+        processImpl(inputBuffer, true)
+        val out = lastOut ?: return
+        declick.blend(out, n, on, fmt.sampleRate, fmt.channelCount, fmt.encoding == C.ENCODING_PCM_16BIT)
+    }
+
+    private fun processImpl(inputBuffer: ByteBuffer, on: Boolean) {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val format = inputAudioFormat
@@ -127,16 +144,16 @@ object VirtualSurround : BaseAudioProcessor() {
         val outCh = if (inCh == 1) 2 else inCh
         val outFrameBytes = outCh * smp
 
-        val out = replaceOutputBuffer(frames * outFrameBytes)
+        val out = replaceOutputBuffer(frames * outFrameBytes).also { lastOut = it }
 
         // 关闭 + 非单声道：整块字节直通，位精确（单声道关闭时仍需复制成 L=R 以匹配协商的立体声输出）
-        if (!enabled && inCh >= 2) {
+        if (!on && inCh >= 2) {
             out.put(inputBuffer)
             out.flip()
             return
         }
 
-        if (enabled && designedRate != format.sampleRate) designFilters(format.sampleRate)
+        if (on && designedRate != format.sampleRate) designFilters(format.sampleRate)
         // 扩展量：0-100 → 0%…100%（1+w 倍侧边高频）。
         // 旧版上限 150%：过宽的侧边让 L/R 反相成分暴增，声像发虚、细节互相抵消；
         // 100% 已是可听上限（侧边翻倍），再高主要是失真而非空间感
@@ -168,7 +185,7 @@ object VirtualSurround : BaseAudioProcessor() {
             val ap = apC * r + apX1 - apC * apY1
             apX1 = r; apY1 = ap
 
-            if (enabled) {
+            if (on) {
                 // 单声道检测：|L−R| 持续 <eps → 置信度慢升（500ms），有差异 → 快降（30ms）
                 val d = if (l - r < 0f) r - l else l - r
                 val k = if (d < MONO_EPS) monoKIn else monoKOut

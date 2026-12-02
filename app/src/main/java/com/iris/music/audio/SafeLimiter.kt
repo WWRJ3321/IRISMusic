@@ -102,6 +102,7 @@ object SafeLimiter : BaseAudioProcessor() {
 
     override fun onFlush() {
         gain = 1f
+        makeup = 1f / Headroom.target
         writePos = 0
         filled = 0
         lookPeak = 0f
@@ -126,8 +127,13 @@ object SafeLimiter : BaseAudioProcessor() {
     private val declick = Declick()
     private var lastOut: ByteBuffer? = null
 
+    /** 链尾补偿增益（Headroom 的倒数，同步平滑） */
+    private var makeup = 1f
+    private var makeupCoef = 0f
+
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val on = enabled
+        // v5.0.2：Headroom 让出余量时，限幅必须工作（补回 + 防削波），开关只决定余量大小
+        val on = enabled || Headroom.target < 1f || makeup != 1f
         if (!declick.transitioning(on)) { processImpl(inputBuffer, false); return }
         val n = inputBuffer.remaining()
         if (n == 0) return
@@ -151,12 +157,16 @@ object SafeLimiter : BaseAudioProcessor() {
         out.flip()
 
         // 关闭时纯直通（归位增益，重开不带残留）
-        if (!(enabled || forceOn) || channels < 1) { gain = 1f; return }
+        val mkTarget = 1f / Headroom.target
+        val guard = mkTarget != 1f || makeup != 1f
+        if (!(enabled || forceOn || guard) || channels < 1) { gain = 1f; return }
         if (designedRate != format.sampleRate || lookCh != channels) design(format.sampleRate, channels)
 
         // ceiling：strength 0→-0.1dBFS，100→-3dBFS（线性插值 dB）。默认 30 ≈ -1dBFS。
         // 不预扣任何 EQ 增益——EQ 自身的溢出不归本模块兜（那会把正常电平也压暗）。
-        val ceilingDb = -0.1f - 2.9f * (strength / 100f)
+        // 防失真开关关着但有增强在补余量时，用最贴顶的 −0.1dBFS
+        val ceilingDb = if (enabled) -0.1f - 2.9f * (strength / 100f) else -0.1f
+        if (makeupCoef == 0f || designedRate != format.sampleRate) makeupCoef = Headroom.rampCoef(format.sampleRate)
         val ceiling = 10f.pow(ceilingDb / 20f)
 
         val frame = FloatArray(channels)
@@ -171,6 +181,9 @@ object SafeLimiter : BaseAudioProcessor() {
                 } else {
                     for (c in 0 until channels) frame[c] = out.getFloat(i + c * 4)
                 }
+                makeup += makeupCoef * (mkTarget - makeup)
+                if (kotlin.math.abs(makeup - mkTarget) < 1e-5f) makeup = mkTarget
+                if (makeup != 1f) for (c in 0 until channels) frame[c] *= makeup
 
                 // 帧峰值（全声道最大绝对值）
                 var framePeak = 0f

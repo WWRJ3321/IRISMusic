@@ -154,8 +154,8 @@ fun SongDeck(
     // 卡片区单独录一层背板，歌词层是它的兄弟节点，取样方向单向不互相触发重绘。
     val cardBackdrop = rememberIrisBackdrop()
     val outerBackdrops = LocalIrisBackdrops.current
-    val lyricsBackdrops = remember(glass, outerBackdrops, cardBackdrop) {
-        if (glass) outerBackdrops + cardBackdrop else emptyList()
+    val lyricsBackdrops = remember(glass, frosted, outerBackdrops, cardBackdrop) {
+        if (glass || frosted) outerBackdrops + cardBackdrop else emptyList()
     }
     val lyricsHazeState = remember { HazeState() }
 
@@ -309,8 +309,7 @@ fun SongDeck(
                 Modifier
                     .fillMaxSize()
                     .then(
-                        if (glass) Modifier.irisBackdropSource(cardBackdrop)
-                        else if (frosted) Modifier.haze(state = lyricsHazeState, style = HazeStyle(blurRadius = frostedBlur))
+                        if (glass || frosted) Modifier.irisBackdropSource(cardBackdrop)
                         else Modifier
                     )
                     .statusBarsPadding()
@@ -1495,7 +1494,8 @@ private fun DeckCompact(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.irisMarquee(song != null)
                     )
                     Spacer(Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1505,7 +1505,7 @@ private fun DeckCompact(
                             fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.weight(1f, fill = false).irisMarquee(song != null)
                         )
                         if (song != null) {
                             Spacer(Modifier.width(6.dp))
@@ -1585,7 +1585,8 @@ private fun CompactSongRow(
                 fontSize = 13.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.irisMarquee(active)
             )
             Spacer(Modifier.height(1.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1595,7 +1596,7 @@ private fun CompactSongRow(
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    modifier = Modifier.weight(1f, fill = false).irisMarquee(active)
                 )
                 if (song.artist.isNotBlank()) Spacer(Modifier.width(6.dp))
                 Text(

@@ -101,6 +101,11 @@ fun CompactSlider(
     val fraction = ((current - start) / span).coerceIn(0f, 1f)
     // pointerInput 的 lambda 只在 key 变化时重建，直接捕获 fraction 会拿到
     // 首次组合的旧值（外部值变化后第一次拖动从旧位置起跳）——用最新值快照
+    // v5.0.2：回调同样要取最新。pointerInput 不随回调重建，旧实现捕获的是首次组合的
+    // lambda；调用方若用 remember(key) 持有显示值，key 一变（如松手保存后），旧 lambda
+    // 仍写进旧 state，拖动时数字不刷新、松手才跳。
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
     val latestFraction by rememberUpdatedState(((value - start) / span).coerceIn(0f, 1f))
 
     Box(
@@ -157,13 +162,13 @@ fun CompactSlider(
                         val v = coerce(outVal)
                         if (v != lastEmitted) {
                             lastEmitted = v
-                            onValueChange(v)
+                            latestOnValueChange(v)
                         }
                     }
                     rawFraction = Float.NaN
                     snappedDetent = Float.NaN
                     lastEmitted = Float.NaN
-                    onValueChangeFinished?.invoke()
+                    latestOnFinished?.invoke()
                 }
             }
     ) {

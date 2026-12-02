@@ -19,6 +19,7 @@ package com.iris.music.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -415,10 +416,82 @@ fun Modifier.irisSurface(
     solid: Color = level.solidColor(colors),
     accent: Color? = null,
     elevation: Dp = 0.dp
-): Modifier = if (LocalSurfaceStyle.current == IrisSurfaceStyle.LIQUID) {
-    glassSurface(level.currentSpec(colors), shape, accent, elevation)
-} else {
-    clip(shape).background(solid)
+): Modifier {
+    val style = LocalSurfaceStyle.current
+    if (style == IrisSurfaceStyle.LIQUID) return glassSurface(level.currentSpec(colors), shape, accent, elevation)
+    // v5.1：实色卡片极淡地混入封面主色（≤4%），让卡片和背景属于同一首歌；
+    // 行与小徽章数量多，保持中性，不混。
+    val tinted = when (level) {
+        GlassLevel.PLAYER, GlassLevel.CARD, GlassLevel.SHEET ->
+            LocalCoverTint.current?.let { androidx.compose.ui.graphics.lerp(solid, it.copy(alpha = solid.alpha), COVER_TINT_MIX) } ?: solid
+        else -> solid
+    }
+    if (style == IrisSurfaceStyle.FROSTED) return frostedSurface(level, colors, shape, tinted)
+    // 实色：一条 1px 极细边线代替阴影划出层级，不发光
+    return clip(shape).background(tinted).border(Dp.Hairline, solidHairline(colors), shape)
+}
+
+/** 实色卡片混入封面主色的比例 */
+const val COVER_TINT_MIX = 0.04f
+
+/** 当前封面主色（已做过渡动画），null = 无封面 / 自定义背景无法取色 */
+val LocalCoverTint = staticCompositionLocalOf<Color?> { null }
+
+
+private fun solidHairline(colors: IrisColors) =
+    if (colors.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.06f)
+
+
+/**
+ * 毛玻璃表面（v5.1 r24）。
+ *
+ * 走液态玻璃同一条取样背板管线（[glassSurface]），但不折射、不色散、无透镜弧度，
+ * 只有「模糊 + 染色 + 一条极细内缘」——即磨砂玻璃。r23 用 Haze 做，实机退化成
+ * 半透明染色，背后歌单清清楚楚。染色浓度跟「毛玻璃厚度」走，三档肉眼可分。
+ */
+@Composable
+private fun Modifier.frostedSurface(level: GlassLevel, colors: IrisColors, shape: Shape, solid: Color): Modifier {
+    val base = level.frostSpec(colors)
+    return glassSurface(base.copy(tint = solid.copy(alpha = solid.alpha * frostAlpha(level, colors.isDark))), shape)
+}
+
+/** 毛玻璃各层级染色浓度（已按厚度修正） */
+@Composable
+private fun frostAlpha(level: GlassLevel, dark: Boolean): Float {
+    val base = when (level) {
+        GlassLevel.SHEET -> if (dark) 0.62f else 0.66f
+        GlassLevel.PLAYER -> if (dark) 0.50f else 0.58f
+        GlassLevel.CARD -> if (dark) 0.46f else 0.56f
+        GlassLevel.ROW -> if (dark) 0.40f else 0.52f
+        GlassLevel.CHIP -> if (dark) 0.44f else 0.54f
+    }
+    // 厚度 轻薄 0.75 / 标准 1.0 / 厚重 1.45 → 染色 −8% / 0 / +14%
+    val g = LocalGlassBlur.current
+    return (base + (g - 1f) * 0.32f).coerceIn(0.3f, 0.9f)
+}
+
+/**
+ * 毛玻璃材质令牌：液态玻璃的令牌去掉折射/色散/弧度，模糊加大（磨砂要糊得开），
+ * 背板不额外提饱和与对比，内缘只剩一条很淡的细线，不发光。
+ */
+@Composable
+fun GlassLevel.frostSpec(colors: IrisColors): GlassSpec {
+    val g = currentSpec(colors)
+    val dark = colors.isDark
+    return g.copy(
+        tint = this.solidColor(colors).copy(alpha = frostAlpha(this, dark)),
+        blur = g.blur * 1.8f,
+        refraction = 0.dp,
+        refractionScale = 0f,
+        depth = 0f,
+        dispersion = false,
+        refracts = this != GlassLevel.ROW && this != GlassLevel.CHIP,
+        contrast = 1.0f,
+        saturation = if (dark) 1.12f else 1.08f,
+        lightEdge = if (dark) Color(0x14FFFFFF) else Color(0x33FFFFFF),
+        darkEdge = Color.Transparent,
+        edgeWidth = 0.6.dp
+    )
 }
 
 /** 当前是否为液态玻璃材质。用于个别需要改文字/图标对比度的地方。 */

@@ -31,8 +31,8 @@ import android.os.VibratorManager
  * - Haptics 管 UI 触感（点击/滚动），走系统预设波形；
  * - 这里管"音乐触感"，幅度按低频电平连续调制，跟鼓点强弱有关。
  *
- * 节流：两次震动至少间隔 [MIN_INTERVAL_MS]，鼓密的歌曲也不会连成一片。
- * 幅度映射：bassLevel 从 [TRIGGER] 到 1 线性映射到 60..255。
+ * 分层（r21）：起拍检测在纯 Kotlin 的 [io.github.wwrj3321.irismusic.haptics.BeatDetector]，
+ * 这里只做 Android 一侧——读 SpectrumAnalyzer 的帧、按输出延迟排时间、选触感原语驱动马达、读写偏好。
  */
 object BassHaptics {
 
@@ -104,68 +104,6 @@ object BassHaptics {
     var adaptive: Boolean = false
         private set
 
-    /** 触发地板：某段通量对应的能量至少这么高才值得震（避免安静段的微小起伏乱触发） */
-    private const val TRIGGER = 0.10f
-
-    /** 两次震动的最小间隔：约 100ms（十六分音符 @150BPM），
-     *  再密马达来不及回位就糊成一片，连击感变振麻 */
-    private const val MIN_INTERVAL_MS = 100L
-
-    /** 踩镲等高频快击的最小间隔：比主节流略短，但不再是极端的 55ms——
-     *  那个值下密集踩镲会连成持续嗡鸣 */
-    private const val MIN_INTERVAL_FAST_MS = 78L
-
-    // ---- 通量起拍检测：per-band 自适应阈值 ----
-    // 用"通量 > 近期均值 + k×标准差"判定起拍（谱通量法的标准做法），
-    // 比固定阈值稳健：安静段阈值自动降低跟得上，吵闹段自动抬高不乱震。
-    /** 通量背景 EMA 系数（慢跟，代表"最近平均有多少能量增量"） */
-    private const val FLUX_BG_K = 0.05f
-    /** 起拍判定倍数：均值之上多少个标准差算一次真正的 onset */
-    private const val FLUX_STD_MULT = 1.8f
-    /** 标准差地板：相对于当前通量均值的比例，而非固定绝对值。
-     *  通量改走线性能量域后，不同歌曲/音量下的绝对量纲差异很大，
-     *  固定地板在小音量歌曲里会高得永远触发不了。用相对地板自动缩放。 */
-    private const val FLUX_STD_FLOOR_RATIO = 0.35f
-    /** 标准差绝对下限：兜底防止完全静音段方差塌到 0 导致每帧狂震 */
-    private const val FLUX_STD_FLOOR_ABS = 1e-5f
-    /** 通量绝对地板：相对均值的倍数。同样改成相对量，适配线性域的量纲浮动 */
-    private const val FLUX_MIN_RATIO = 0.6f
-    /** 迟滞回落比例：触发后须跌回阈值的这个比例以下才重新武装（防抖，避免贴着阈值反复触发） */
-    private const val REARM_RATIO = 0.5f
-
-    // ---- 宽频一致性门控：区分"真打击"与"小波动" ----
-    // 鼓/拍手/镲是宽频瞬态，大量频段同时上涨；持续音的抖动只有零星几段动。
-    /** 认定为宽频打击的上涨频段占比：达到即放宽阈值，让空气感打击也能触发 */
-    private const val WIDEBAND_RATIO = 0.30f
-    /** 宽频打击的阈值折扣：越低越容易触发 */
-    private const val WIDEBAND_RELAX = 0.62f
-    /** 窄带波动（上涨频段很少）的阈值加成：抬高门槛，压掉过敏的小震动 */
-    private const val NARROWBAND_PENALTY = 1.7f
-    /** 低于这个上涨占比算窄带噪声波动 */
-    private const val NARROWBAND_RATIO = 0.14f
-
-    // ---- 听觉掩蔽：保住节奏骨架，避免"什么都震"糊成一片 ----
-    // 真实鼓组里弱的碎击会被紧邻的强击掩盖，人耳自动忽略；全都照震就失去主次。
-    /** 掩蔽窗口：强击之后这段时间内，后续击打需要足够强才放行 */
-    private const val MASK_WINDOW_MS = 170L
-    /** 掩蔽比例：窗口内的击打强度至少要达到上一击的这个比例，否则视为被掩蔽 */
-    private const val MASK_RATIO = 0.8f
-
-    /** 最弱击打的幅度系数：不能太低——马达推不动就成了漏震，
-     *  真正的强弱对比由各触发路径自己的幅度下限兜底 */
-    private const val AMP_MIN = 0.35f
-    /** 力度曲线陡度：tanh 的输入缩放，越大越容易到满力 */
-    private const val AMP_CURVE = 2.4f
-
-    // ---- 段落动态：相对音量对幅度的加权 ----
-    // bestStrength 是局部自适应的，主歌轻击和副歌重击各自相对自己的背景
-    // 都"同样突出"，输出一样强——段落起伏完全传不到手上。用相对音量补偿。
-    /** 每 dB 相对音量对应的幅度增减；±8dB 约对应 ±0.32 幅度偏移 */
-    private const val LOUDNESS_GAIN_PER_DB = 0.04f
-    /** 相对音量加权的上下限：防止极端段落把幅度推到饱和或完全消失 */
-    private const val LOUDNESS_ADJ_MIN = -0.30f
-    private const val LOUDNESS_ADJ_MAX = 0.28f
-
     /** 鼓点类型：决定用哪种触感原语（脆/中/闷）与节流间隔 */
     private enum class Hit { LOW, MID, HIGH }
 
@@ -212,35 +150,14 @@ object BassHaptics {
         handler.postAtTime(block, fireToken, android.os.SystemClock.uptimeMillis() + outputDelayMs())
     }
     private var vibrator: Vibrator? = null
-    private var lastPulseAt = 0L
-    /** 上一次实际触发的击打强度 0-1，用于听觉掩蔽判定 */
-    private var lastPulseStrength = 0f
-
-    // ---- 起拍检测状态 ----
-    /** 上次处理到的分析帧序号，避免同一 FFT 帧被 20ms 轮询重复消费 */
+    /** 上次处理到的分析帧序号，避免同一 FFT 帧被轮询重复消费 */
     private var lastFrame = 0L
 
-    // 三路通量的运行均值/方差（EMA），用于自适应阈值：阈值 = 均值 + k×标准差
-    private var lowMean = 0f; private var lowVar = 0f
-    private var midMean = 0f; private var midVar = 0f
-    private var highMean = 0f; private var highVar = 0f
-
-    // 三路各自的重新武装标志：一次 onset 后需等通量回落到阈值下才允许再次触发
-    private var lowArmed = true
-    private var midArmed = true
-    private var highArmed = true
-
-    // 各路上次触发时刻，配合按类型的最小间隔做节流
-    private var lastLowAt = 0L
-    private var lastMidAt = 0L
-    private var lastHighAt = 0L
-
-    // 预热帧计数：复位后的头若干帧只累积基线、不触发。
-    // 否则均值/方差从 0 起步、阈值被标准差地板压到极低，起播/切歌瞬间的
-    // 尾音或解码瞬态会轻松过阈值——表现为"没放歌也震一下"。
-    private var warmup = 0
-    /** 预热帧数：hop 后一帧 ~11.6ms，约 50 帧 ≈ 0.58 秒，足够 EMA 建立起背景基线 */
-    private const val WARMUP_FRAMES = 50
+    /** 纯 Kotlin 检测器（io.github.wwrj3321.irismusic.haptics）：这里只负责喂帧、排时间、驱动马达 */
+    private val detector = io.github.wwrj3321.irismusic.haptics.BeatDetector()
+    /** 检测器帧号 → SpectrumAnalyzer 帧号 的偏移（每次复位后重新对齐） */
+    private var frameBase = 0L
+    private var pendingMh: Runnable? = null
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -461,160 +378,62 @@ object BassHaptics {
 
     private fun resetState() {
         lastFrame = 0L
-        lowMean = 0f; lowVar = 0f
-        midMean = 0f; midVar = 0f
-        highMean = 0f; highVar = 0f
-        lowArmed = true; midArmed = true; highArmed = true
-        lastLowAt = 0L; lastMidAt = 0L; lastHighAt = 0L
-        lastPulseStrength = 0f
-        warmup = 0
-        tL.pk = 0f; fluxPk = 0f; fluxMean = 0f
-        refTotal = -200f
-        lowAt = -1_000_000L; anyAt = -1_000_000L; anyStrength = 0f
-        pendingMh = null; pendingMhAt = -1_000_000L
+        detector.reset()
+        pendingMh = null
         // 暂停/切歌：还排在输出延迟里的震动作废，不在静音后补震
         handler.removeCallbacksAndMessages(fireToken)
     }
 
-    // ================= v5.0 r6 检测器：时域分频起拍 =================
-    // 旧检测用 FFT 谱通量，其"低音"实际覆盖 43–560Hz（见 SpectrumAnalyzer 注释），
-    // 人声/旋律起伏抢先触发中频轻震，紧随其后的底鼓又被 100ms 节流与掩蔽吞掉。
-    // 用户两首测试曲离线回放（XZ 前奏 4–16s）：参考低音起拍 41 个，旧版低音震只命中 10 个，
-    // 新版命中 30 个且全部落在 0.47s 的鼓点网格上。
-    //
-    // 规则：
-    // 1. 三路各自取 dB 包络的 2 帧上升量（~23ms），阈值 = max(最小上升, 均值 + k×标准差)，且须为局部峰。
-    // 2. 底鼓优先：底鼓不受中高频节流/掩蔽；底鼓到来时撤销 60ms 内排队的中高频震动。
-    // 3. 力度 = 上升陡度 × 一半 + 低音占全频比重 × 一半——低音越"顶"的歌震得越实。
-    // 4. 时长随低音拖尾：输出延迟期间回看拖尾长度，808 长尾给到最长 40ms 的"咚——"。
-    // r8：按"这首歌的重拍"来判。旧做法（均值 + k×标准差）是相对阈值，任何歌都会被它
-    // 自己找出一串"起拍"，安静段、前奏、尾奏也照震不误（模拟 春を連れて 全曲恒定 2.7 下/秒）。
-    // 现在每路维护一个"近期大击打的典型上升量" pk（软上升、10s 衰减、单次计入封顶 26dB），
-    // 只有上升量达到 pk 的 62% 以上才算重拍；整体响度低于近期峰值 12dB 视为安静段，不震。
-    private class Track { var pk = 0f }
-    private val tL = Track()
-    // r17：宽频节奏通量路（替代旧的中/高频 dB 上升判定——吉他、钢琴、军鼓的起拍在 dB 上往往只涨 3–6dB，
-    // 旧门槛 9dB 根本够不着，表现为「明明在弹节奏，手机干等着」）。
-    // 离线回放 5 首用户样曲：显著起拍命中率 40–68% → 55–81%，「≥1 秒没震但期间有 3 个以上显著起拍」
-    // 的空窗从合计 44 次降到 14 次；每秒震动数 2.0–2.8 → 2.1–3.2。
-    private var fluxPk = 0f
-    private var fluxMean = 0f
-    /** 通量起拍须达到近期大起拍的这个比例（灵敏度 5 档） */
-    private const val FLUX_RATIO = 0.55f
-    /** 通量起拍须高于背景均值的倍数：压掉持续铺底的小起伏 */
-    private const val FLUX_MEAN_MULT = 2.0f
-    /** 底鼓路的旁证：低音上涨不够"猛"时，须同时有宽频起拍（达 pk 的这个比例）才算鼓，
-     *  否则多半是贝斯换音，不是打击。离线：误震明显减少，漏震不增 */
-    private const val LOW_FLUX_GATE = 0.30f
-    /** 低音上涨达到近期大击打的这个比例，就不需要宽频旁证 */
-    private const val LOW_STRONG = 0.95f
-    /** 通量 pk 的衰减时间常数（ms）。r18：10s → 4s。芒种副歌后的轻段 pk 还停在副歌力度，
-     *  轻段起拍只有它的 1/4，空等 7 秒；4s 内就适应新段落。6 首离线：空窗 16 → 2 次 */
-    private const val FLUX_PK_DECAY_MS = 4_000f
-    private var refTotal = -200f
-    private var lowAt = -1_000_000L
-    private var anyAt = -1_000_000L
-    private var anyStrength = 0f
-    private var pendingMh: Runnable? = null
-    private var pendingMhAt = -1_000_000L
+    // 检测规则与历次调参说明见 haptics-core 模块的 BeatDetector.kt。
 
     private fun ring(arr: FloatArray, f: Long): Float = arr[(f % SpectrumAnalyzer.RING).toInt()]
 
-    /** 候选帧 f-1 的上升量；非局部峰返回 −1。顺带更新该路 pk。 */
-    private fun riseAt(t: Track, arr: FloatArray, f: Long, pkDecay: Float): Float {
-        t.pk *= pkDecay
-        val r0 = ring(arr, f - 1) - ring(arr, f - 3)
-        val rp = ring(arr, f - 2) - ring(arr, f - 4)
-        val rn = ring(arr, f) - ring(arr, f - 2)
-        if (r0 < rp || r0 < rn || r0 <= 0f) return -1f
-        val rc = minOf(r0, 26f)
-        if (rc > t.pk) t.pk += 0.3f * (rc - t.pk)
-        return r0
-    }
-
-    /** 从 onset 帧起，kick 包络维持在峰值 −6dB 以内的帧数（上限 20 帧 ≈ 230ms） */
-    private fun sustainFrames(onset: Long): Int {
-        val cur = SpectrumAnalyzer.analysisFrame
-        val pk = ring(SpectrumAnalyzer.kickDbRing, onset)
-        var n = 0
-        while (n < 20 && onset + n <= cur && cur - (onset + n) < SpectrumAnalyzer.RING - 1 &&
-            ring(SpectrumAnalyzer.kickDbRing, onset + n) > pk - 6f) n++
-        return n
-    }
-
-    private fun ampFor(strength: Float): Float {
-        val st = kotlin.math.tanh(strength * AMP_CURVE)
-        val loudAdj = (SpectrumAnalyzer.relativeLoudnessDb * LOUDNESS_GAIN_PER_DB)
-            .coerceIn(LOUDNESS_ADJ_MIN, LOUDNESS_ADJ_MAX)
-        return (AMP_MIN + (1f - AMP_MIN) * st + loudAdj).coerceIn(0.2f, 1f)
-    }
-
     private fun processFrame(v: Vibrator?, f: Long, cur: Long, now: Long) {
         val fm = SpectrumAnalyzer.frameMs
-        val pkDecay = kotlin.math.exp(-fm / 10_000f)
-        val live = warmup >= WARMUP_FRAMES
-        if (!live) warmup++
-        val onset = f - 1
-        val kickDb = ring(SpectrumAnalyzer.kickDbRing, onset)
-        val totDb = ring(SpectrumAnalyzer.totalDbRing, onset)
-        refTotal = maxOf(refTotal - fm / 1000f, totDb)
-        val rL = riseAt(tL, SpectrumAnalyzer.kickDbRing, f, pkDecay)
-        // 通量：onset 帧须为局部峰；pk 软上升、10s 衰减（单次计入封顶 4×pk，防一次爆音把门槛抬飞）
-        val fx = SpectrumAnalyzer.fluxRing
-        val fo = ring(fx, onset)
-        val fluxPeak = fo > 0f && fo >= ring(fx, onset - 1) && fo >= ring(fx, f)
-        fluxPk *= kotlin.math.exp(-fm / FLUX_PK_DECAY_MS)
-        fluxMean += 0.02f * (fo - fluxMean)
-        if (fluxPeak && fo > fluxPk) fluxPk += 0.3f * (minOf(fo, 4f * fluxPk.coerceAtLeast(1e-3f)) - fluxPk)
-        if (!live || totDb < refTotal - 12f) return
-        // 灵敏度：5 档 = 55%；10 档 = 40%（更多）；1 档 = 67%（更少）。r11 由 62% 下调：r9 实机"太少"、r6"太多"，取中
-        val ratio = 0.55f + (5 - sensitivity) * 0.03f
-        val onsetAt = now - ((cur - f + 1) * fm).toLong()
+        // 帧不连续（落后太多被跳过）：检测器的历史已对不上，从这一帧重新开始
+        if (detector.frameCount > 0L && f != frameBase + detector.frameCount) { detector.reset(); pendingMh = null }
+        if (detector.frameCount == 0L) frameBase = f
+        val beat = detector.push(
+            io.github.wwrj3321.irismusic.haptics.BeatDetector.Frame(
+                kickDb = ring(SpectrumAnalyzer.kickDbRing, f),
+                totalDb = ring(SpectrumAnalyzer.totalDbRing, f),
+                flux = ring(SpectrumAnalyzer.fluxRing, f),
+                fluxHigh = ring(SpectrumAnalyzer.fluxHighRing, f),
+                relativeLoudnessDb = SpectrumAnalyzer.relativeLoudnessDb,
+            ),
+            fm,
+        ) ?: return
+        val onsetAt = now - ((cur - (frameBase + beat.frame)) * fm).toLong()
         val fireAt = onsetAt + outputDelayMs()
-
-        // ---- 底鼓 ----
-        var lowOk = rL >= maxOf(7f, ratio * tL.pk) && kickDb >= totDb - 15f && onsetAt - lowAt >= 170L
-        if (lowOk && rL < LOW_STRONG * tL.pk) {
-            var near = 0f
-            for (k in onset - 2..f) near = maxOf(near, ring(fx, k))
-            lowOk = near >= LOW_FLUX_GATE * fluxPk
-        }
-        if (lowOk) {
-            val rel = ((rL / tL.pk.coerceAtLeast(1f) - ratio) / 0.6f).coerceIn(0f, 1f)
-            val weight = ((kickDb - totDb + 12f) / 12f).coerceIn(0f, 1f)
-            val strength = 0.5f * rel + 0.5f * weight
-            if (pendingMh != null && onsetAt - pendingMhAt < 60L) {
-                handler.removeCallbacks(pendingMh!!)
-                pendingMh = null
-            }
-            lowAt = onsetAt; anyAt = onsetAt; anyStrength = strength
-            val amp = ampFor(strength)
-            val lv = intensity
-            val base = if (adaptive) (18f * (0.7f + 0.3f * strength)).toInt() else pulseMs
+        val lv = intensity
+        if (beat.kind == io.github.wwrj3321.irismusic.haptics.BeatDetector.Kind.LOW) {
+            if (beat.cancelsPendingMidHigh) pendingMh?.let { handler.removeCallbacks(it) }
+            pendingMh = null
+            val onset = beat.frame
             handler.postAtTime({
-                val extra = ((sustainFrames(onset) * 2.5f - 10f) * 0.5f).coerceIn(0f, 15f).toInt()
-                if (enabled && v != null) firePulse(v, Hit.LOW, lv, (base + extra).coerceIn(8, 40), amp)
+                if (enabled && v != null) {
+                    val dur = (beat.durationMs + detector.sustainExtraMs(onset)).coerceIn(8, 40)
+                    firePulse(v, Hit.LOW, lv, dur, beat.amplitude)
+                }
                 if (coverBeat) _kick.value = _kick.value + 1
             }, fireToken, fireAt)
             return
         }
-        if (!enabled || v == null) return // 封面跳动只认底鼓；震动关闭时中高频不必排队
-        // ---- 宽频节奏（扫弦/和弦/军鼓/拍手/镲）：底鼓后 110ms、任何一击后 120ms 起可补位（r18：150/170 → 110/120，十六分音符的扫弦也跟得上）----
-        if (onsetAt - lowAt < 110L || onsetAt - anyAt < 120L) return
-        val rf = FLUX_RATIO + (5 - sensitivity) * 0.03f
-        if (!fluxPeak || fo < rf * fluxPk || fo < FLUX_MEAN_MULT * fluxMean) return
-        val rel = fo / fluxPk.coerceAtLeast(1e-4f)
-        val sMh = (0.8f * (rel - rf) / 0.5f + 0.4f).coerceIn(0.3f, 1f)
-        // 高频占主导 → 脆的 tick（踩镲/拍手）；否则 click（扫弦、钢琴、军鼓）
-        val isHigh = ring(SpectrumAnalyzer.fluxHighRing, onset) > 1.3f * fo
-        anyAt = onsetAt; anyStrength = sMh
-        val hit = if (isHigh) Hit.HIGH else Hit.MID
-        val amp = ampFor(sMh)
-        val lv = intensity
-        val dur = if (adaptive) ((if (isHigh) 6f else 11f) * (0.7f + 0.3f * sMh)).toInt() else pulseMs
-        val r = Runnable { firePulse(v, hit, lv, dur, amp) }
-        pendingMh = r; pendingMhAt = onsetAt
+        if (v == null) return
+        val hit = if (beat.kind == io.github.wwrj3321.irismusic.haptics.BeatDetector.Kind.HIGH) Hit.HIGH else Hit.MID
+        val r = Runnable { firePulse(v, hit, lv, beat.durationMs, beat.amplitude) }
+        pendingMh = r
         handler.postAtTime(r, fireToken, fireAt)
+    }
+
+    private fun syncConfig(v: Vibrator?) {
+        val c = io.github.wwrj3321.irismusic.haptics.BeatDetector.Config(
+            sensitivity = sensitivity,
+            emitMidHigh = enabled && v != null,
+            adaptiveDuration = adaptive,
+            fixedDurationMs = pulseMs,
+        )
+        if (c != detector.config) detector.config = c
     }
 
     private val poll = object : Runnable {
@@ -636,7 +455,8 @@ object BassHaptics {
             if (cur > lastFrame) {
                 val now = android.os.SystemClock.uptimeMillis()
                 var f = lastFrame + 1
-                while (f <= cur) { if (f >= 4) processFrame(v, f, cur, now); f++ }
+                syncConfig(v)
+                while (f <= cur) { processFrame(v, f, cur, now); f++ }
                 lastFrame = cur
             }
             // 一帧 ~11.6ms：按帧率轮询即可，旧版 8ms 空转一半是无用唤醒

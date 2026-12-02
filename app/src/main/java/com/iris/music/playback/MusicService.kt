@@ -39,6 +39,7 @@ import com.iris.music.audio.BassHaptics
 import com.iris.music.audio.EqualizerController
 import com.iris.music.audio.EqProcessor
 import com.iris.music.audio.FadeController
+import com.iris.music.audio.Headroom
 import com.iris.music.audio.RangeEnhancer
 import com.iris.music.audio.SafeLimiter
 import com.iris.music.audio.SilenceSkipper
@@ -166,6 +167,8 @@ class MusicService : MediaSessionService() {
             // 频谱放限幅之后，UI 显示与低音震动看到的都是处理后的实际输出。
             .setAudioProcessors(arrayOf<AudioProcessor>(
                 TrackGain,
+                // v5.0.2：增强开着时链头让出 6dB，SafeLimiter 在链尾补回并前瞻限幅
+                Headroom,
                 RangeEnhancer,
                 VirtualSurround,
                 SpatialWide,

@@ -219,10 +219,11 @@ object RangeEnhancer : BaseAudioProcessor() {
     private fun gainFor(meanSq: Float, amount: Float): Float {
         envSq += envCoefRms * (meanSq - envSq)
         refSq += refCoef * (meanSq - refSq)
-        val instDb = 20f * ln(envSq.coerceAtLeast(1e-10f)) / ln(10f)
+        // v5.0.2：envSq / refSq 是功率（均方），分贝用 10·log10（旧版 20· 把响/轻差放大了一倍）
+        val instDb = 10f * ln(envSq.coerceAtLeast(1e-10f)) / ln(10f)
         // 静音保护：低于 -65dBFS 冻结当前增益，不抬底噪
         if (instDb < -65f) return smoothedGain
-        val refDb = 20f * ln(refSq.coerceAtLeast(1e-10f)) / ln(10f)
+        val refDb = 10f * ln(refSq.coerceAtLeast(1e-10f)) / ln(10f)
         // 比这首歌平均响度响/轻多少
         val delta = instDb - refDb
         val targetDb = when {

@@ -52,6 +52,12 @@ import com.iris.music.audio.SpectrumAnalyzer
 /** 倾斜对升幅的最大增益：tilt=±1 时一侧 +85%、另一侧 -85%。 */
 private const val TILT_GAIN = 0.85f
 
+/** 柱高整体缩放（r24：用户本意是减少柱数，高度恢复 1.0） */
+private const val BAR_SCALE = 1.0f
+
+/** r24：显示柱数（单侧）。分析器仍是 36 段，这里按区间取最大值合并成 24 段，镜像后 48 根（原 72 根）。 */
+private const val DISPLAY_BANDS = 24
+
 /**
  * r16：频谱柱「顶」到的最高点（0..1，取各柱峰帽最大值），供上方封面做顶起物理。
  * 只由正在显示的 SpectrumBars 写，离开组合时归零。单线程（主线程帧回调）读写。
@@ -88,7 +94,8 @@ fun SpectrumBars(
     modifier: Modifier = Modifier,
     height: Dp = 46.dp
 ) {
-    val bands = SpectrumAnalyzer.BANDS
+    val srcBands = SpectrumAnalyzer.BANDS
+    val bands = DISPLAY_BANDS
 
     // 平滑后的显示值与峰帽位置，均为普通数组（非 State），只在绘制阶段读取
     val level = remember { FloatArray(bands) }
@@ -153,7 +160,13 @@ fun SpectrumBars(
                 val isPlaying = playingState.value
                 val src = SpectrumAnalyzer.snapshot()
                 for (i in 0 until bands) {
-                    val target = if (isPlaying) src.getOrElse(i) { 0f } else 0f
+                    val target = if (isPlaying) {
+                        val a = i * srcBands / bands
+                        val b = ((i + 1) * srcBands / bands).coerceAtLeast(a + 1)
+                        var m = 0f
+                        for (k in a until b) { val x = src.getOrElse(k) { 0f }; if (x > m) m = x }
+                        m
+                    } else 0f
                     val cur = level[i]
                     // 非对称平滑：attack 激进地冲上去抓瞬态，release 缓慢回落显出波浪
                     val k = if (target > cur) 0.65f else 0.12f
@@ -213,7 +226,13 @@ fun SpectrumBars(
             val pos = ((center / w) * 2f - 1f).coerceIn(-1f, 1f)
             val gain = (1f + TILT_GAIN * t * (-pos)).coerceAtLeast(0.15f)
 
-            val barH = (v * gain * h).coerceAtLeast(minBar)
+            // r24：柱高封顶。之前 v × 倾斜增益可超过 1，柱子冲出画布顶，
+            // 而峰帽被钳在顶边——柱子"穿过"峰帽（实机：到顶穿过一道白色屏障）。
+            // 顶部留出峰帽 + 间隙；整体幅度再收 12%（用户：频柱降低一点）。
+            val capH = barW * 0.4f
+            val capGap = capH * 0.6f
+            val usable = (h - capH - capGap) * BAR_SCALE
+            val barH = ((v * gain).coerceAtMost(1f) * usable).coerceAtLeast(minBar)
             val y = h - barH
 
             // 柱体：底部主题色、顶部渐淡，避免大色块压迫感
@@ -233,8 +252,9 @@ fun SpectrumBars(
 
             // 峰帽：细亮条，比柱体更高更亮，给出打击感
             if (p > 0.04f) {
-                val capH = barW * 0.4f
-                val capY = (h - p * gain * h - capH).coerceAtLeast(0f)
+                // 峰帽永远在柱顶之上，柱子不会穿过它
+                val capTop = h - (p * gain).coerceAtMost(1f) * usable - capGap - capH
+                val capY = capTop.coerceAtMost(y - capGap - capH).coerceAtLeast(0f)
                 drawRoundRect(
                     color = accent.copy(alpha = 0.7f * alpha),
                     topLeft = Offset(x, capY),

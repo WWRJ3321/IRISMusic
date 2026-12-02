@@ -95,6 +95,7 @@ import com.iris.music.ui.theme.IrisColors
 import com.iris.music.ui.theme.IrisShape
 import com.iris.music.ui.theme.LocalCorners
 import com.iris.music.ui.theme.irisSurface
+import com.iris.music.ui.theme.irisMarquee
 import com.iris.music.ui.theme.isLiquidGlass
 import com.iris.music.ui.theme.readableOn
 import com.iris.music.ui.theme.readableTextOn
@@ -561,7 +562,7 @@ private fun PlayerControls(
                         fontSize = titleSize,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.irisMarquee()
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -572,10 +573,10 @@ private fun PlayerControls(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         // r12：点歌手名 → 回曲库按歌手筛选。文字不要按压高亮（indication = null）
-                        modifier = if (onClickArtist != null) Modifier.clickable(
+                        modifier = (if (onClickArtist != null) Modifier.clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { Haptics.tap(); onClickArtist() } else Modifier
+                        ) { Haptics.tap(); onClickArtist() } else Modifier).irisMarquee()
                     )
                 }
             }

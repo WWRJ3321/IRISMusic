@@ -90,7 +90,7 @@ object SpatialWide : BaseAudioProcessor() {
     /** 中频（200–2kHz）展宽系数：×强度。温和，保护人声不被推散 */
     private const val WIDTH_MID = 0.4f
     /** 高频（>2kHz）展宽系数：×强度。空气感/泛音铺开，"宽"的主来源 */
-    private const val WIDTH_HIGH = 1.0f
+    private const val WIDTH_HIGH = 0.6f  // v5.0.2：1.0→0.6，100 档高频侧信号 ×2 时中途饱和达 17%
     /** 早期反射整体增益：×强度。刻意压轻，避免糊成混响、破坏定位 */
     private const val REFLECT_GAIN = 0.18f
     /** 反射抽头低通截止（Hz）：滤掉延迟副本的高频毛刺，反射听感更"暖"更自然 */

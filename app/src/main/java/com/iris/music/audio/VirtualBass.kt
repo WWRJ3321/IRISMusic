@@ -50,8 +50,7 @@ import kotlin.math.sqrt
  *    把原始低频挖掉 15-20% 给谐波腾空间，实测 40-120Hz 净能量不升反降
  *    14-20%——"低音增强"实际在削弱低音；且减法只针对 <120Hz 原始信号，
  *    谐波又被 HPF@140 滤掉，低频段只剩减法没有加法
- * 6. 强度直接映射混入电平：0-100 → 15%…90%（15% 已可感知，
- *    90% 明显夸张，默认 50）
+ * 6. 强度直接映射混入电平：0-100 → 8%…52%（v2.2.22 归一化加强后下调，默认 50）
  *
  * 关键教训（v2.2 首版听不出效果的两个原因）：
  * - 平方律器件 y=x·|x| 输出电平是输入的平方：典型低频 0.2 → 谐波仅 0.04，
@@ -67,7 +66,7 @@ import kotlin.math.sqrt
 object VirtualBass : BaseAudioProcessor() {
 
     const val KEY_ENABLED = "virtual_bass_enabled"
-    /** 混合强度 0-100 → 谐波占原始信号的比例 15%…90%，默认 50 */
+    /** 混合强度 0-100 → 谐波占原始信号的比例 8%…52%，默认 50 */
     const val KEY_STRENGTH = "virtual_bass_strength"
     /**
      * 残余基频泄漏保护（v2.2.22）：加法混音后，平方律器件里漏出的 <60Hz
@@ -257,7 +256,9 @@ object VirtualBass : BaseAudioProcessor() {
         val a = abs(y)
         envSlow = if (a > envSlow) a else envSlow + envCoef * (a - envSlow)
         // 门控：迟滞判断 + 平滑门增益
-        gateOpen = if (gateOpen) envSlow >= 0.006f else envSlow >= 0.010f
+        // v5.0.2：链头 Headroom 降了电平，门限同比例下移，保持对原始电平的判定
+        val hr = Headroom.target
+        gateOpen = if (gateOpen) envSlow >= 0.006f * hr else envSlow >= 0.010f * hr
         val target = if (gateOpen) 1f else 0f
         gateGain += 0.001f * (target - gateGain) // τ≈22ms @44.1kHz
         if (gateGain < 0.01f) return 0f
