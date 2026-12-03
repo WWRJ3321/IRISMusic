@@ -1505,12 +1505,19 @@ private fun PlayerPage(
         // 和 CAROUSEL/STACK 横屏的宽度对不齐。列本身水平居中即可。
         // 全屏卡片：外层不再留系统栏与 26dp 侧边距，卡片自己铺满并处理系统栏。
         val fullCard = state.fullScreenCard
+        // 5.1.1：全屏切换做展开动画——外层留白按 (1−t) 收、卡片内按 t 补，总量不变，内容不跳
+        val fullTRaw by androidx.compose.animation.core.animateFloatAsState(
+            if (fullCard) 1f else 0f, IrisMotion.move(), label = "fullCard"
+        )
+        val fullT = fullTRaw.coerceIn(0f, 1f) // 果冻档弹簧会过冲，留白不能为负
+        val sysTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val sysBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
             Modifier
                 .fillMaxSize()
-                .then(
-                    if (fullCard) Modifier
-                    else Modifier.statusBarsPadding().navigationBarsPadding().padding(horizontal = 26.dp)
+                .padding(
+                    start = 26.dp * (1f - fullT), end = 26.dp * (1f - fullT),
+                    top = sysTop * (1f - fullT), bottom = sysBottom * (1f - fullT)
                 )
                 .then(
                     if (glass || frosted) Modifier.irisBackdropSource(cardBackdrop)
@@ -1557,6 +1564,7 @@ visualizerEnabled = state.visualizerEnabled,
                                       coverLyricLines = state.coverLyricLines,
                    onToggleVisualizer = { viewModel.setVisualizerEnabled(!state.visualizerEnabled) },
                    fullScreen = fullCard,
+                   fullScreenT = fullT,
                    onDoubleTapBlank = { viewModel.toggleFullScreenCard() },
                    onClickArtist = onClickArtist
               )

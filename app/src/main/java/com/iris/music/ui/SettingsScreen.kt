@@ -293,15 +293,29 @@ internal fun SettingsPanel(
             exit = IrisMotion.collapseOut()
         ) {
             Column(Modifier.padding(top = 12.dp)) {
-                // r16：滑条五档 → 三档点选
-                Text(L.frostLevel, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    L.frostBlur("%.1f".format(state.glassBlur)+"×"),
+                    color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    when {
+                        state.glassBlur < 0.55f -> L.frostClear
+                        state.glassBlur < 0.9f -> L.frostLight
+                        state.glassBlur < 1.25f -> L.frostStandard
+                        state.glassBlur < 1.6f -> L.frostHeavy
+                        else -> L.frostMax
+                    },
+                    color = colors.subText, fontSize = 12.sp
+                )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val g = state.glassBlur
-                    ModeSwatch(L.frostLevelLight, g < 0.88f, colors, modifier = Modifier.weight(1f)) { viewModel.setGlassBlur(0.75f) }
-                    ModeSwatch(L.frostLevelStd, g >= 0.88f && g < 1.22f, colors, modifier = Modifier.weight(1f)) { viewModel.setGlassBlur(GLASS_BLUR_DEFAULT) }
-                    ModeSwatch(L.frostLevelHeavy, g >= 1.22f, colors, modifier = Modifier.weight(1f)) { viewModel.setGlassBlur(1.45f) }
-                }
+                CompactSlider(
+                    value = state.glassBlur,
+                    onValueChange = { viewModel.setGlassBlur(it) },
+                    valueRange = GLASS_BLUR_MIN..GLASS_BLUR_MAX,
+                    activeColor = colors.primary,
+                    inactiveColor = colors.surface
+                )
             }
         }
 
@@ -309,24 +323,26 @@ internal fun SettingsPanel(
         // 独立于「模糊浓度」：那个管浮层背后的玻璃，这个管最底层封面本身糊多少，
         // 实色材质下也生效，所以不放在上面那个 AnimatedVisibility 里。
         Column(Modifier.padding(top = 14.dp)) {
-            // r16：滑条五档 → 三档点选
-            Text(L.bgBlurLevel, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(L.bgBlur(state.bgBlur.toInt()), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(
                 when {
-                    state.bgBlur < 13f -> L.blurOff
-                    state.bgBlur < 34f -> L.blurSlight
-                    else -> L.blurStandard
+                    state.bgBlur < 4f -> L.blurOff
+                    state.bgBlur < 18f -> L.blurSlight
+                    state.bgBlur < 34f -> L.blurMedium
+                    state.bgBlur < 50f -> L.blurStandard
+                    else -> L.blurExtreme
                 },
                 color = colors.subText, fontSize = 12.sp
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val b = state.bgBlur
-                ModeSwatch(L.bgBlurLevelOff, b < 13f, colors, modifier = Modifier.weight(1f)) { viewModel.setBgBlur(0f) }
-                ModeSwatch(L.bgBlurLevelSlight, b >= 13f && b < 34f, colors, modifier = Modifier.weight(1f)) { viewModel.setBgBlur(22f) }
-                ModeSwatch(L.bgBlurLevelStd, b >= 34f, colors, modifier = Modifier.weight(1f)) { viewModel.setBgBlur(BG_BLUR_DEFAULT) }
-            }
+            CompactSlider(
+                value = state.bgBlur,
+                onValueChange = { viewModel.setBgBlur(it) },
+                valueRange = BG_BLUR_MIN..BG_BLUR_MAX,
+                activeColor = colors.primary,
+                inactiveColor = colors.surface
+            )
         }
         Spacer(Modifier.height(14.dp))
         // ---- 界面排布 ----
@@ -376,69 +392,47 @@ internal fun SettingsPanel(
 
                 Spacer(Modifier.height(14.dp))
 
-                // r16：封面/歌手/所属歌单/点赞角标 四个开关 → 一个三档
-                val rowPreset = when {
-                    !state.showRowCover && !state.showRowArtist && !state.showRowPlaylist && !state.showLikedBadge -> 0
-                    state.showRowCover && state.showRowArtist && !state.showRowPlaylist && !state.showLikedBadge -> 1
-                    state.showRowCover && state.showRowArtist && state.showRowPlaylist && state.showLikedBadge -> 2
-                    else -> -1
-                }
-                fun applyRow(cover: Boolean, artist: Boolean, extra: Boolean) {
-                    if (state.showRowCover != cover) viewModel.setShowRowCover(cover)
-                    if (state.showRowArtist != artist) viewModel.setShowRowArtist(artist)
-                    if (state.showRowPlaylist != extra) viewModel.setShowRowPlaylist(extra)
-                    if (state.showLikedBadge != extra) viewModel.setShowLikedBadge(extra)
-                }
-                Text(L.rowContent, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    when (rowPreset) {
-                        0 -> L.rowContentSimpleNote
-                        1 -> L.rowContentStdNote
-                        2 -> L.rowContentFullNote
-                        else -> L.customCombo
-                    },
-                    color = colors.subText, fontSize = 12.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeSwatch(L.rowContentSimple, rowPreset == 0, colors, modifier = Modifier.weight(1f)) { applyRow(false, false, false) }
-                    ModeSwatch(L.rowContentStd, rowPreset == 1, colors, modifier = Modifier.weight(1f)) { applyRow(true, true, false) }
-                    ModeSwatch(L.rowContentFull, rowPreset == 2, colors, modifier = Modifier.weight(1f)) { applyRow(true, true, true) }
-                }
+                // 5.1.1：恢复为四个独立开关
+                SettingToggleRow(L.rowShowCover, state.showRowCover, colors) { viewModel.setShowRowCover(!state.showRowCover) }
+
+                Spacer(Modifier.height(10.dp))
+                SettingToggleRow(L.rowShowArtist, state.showRowArtist, colors,
+                    subtitle = L.rowShowArtistOff) { viewModel.setShowRowArtist(!state.showRowArtist) }
+
+                Spacer(Modifier.height(10.dp))
+                SettingToggleRow(L.rowShowPlaylist, state.showRowPlaylist, colors,
+                    subtitle = L.rowShowPlaylistOff) { viewModel.setShowRowPlaylist(!state.showRowPlaylist) }
+
+                Spacer(Modifier.height(10.dp))
+                SettingToggleRow(L.rowShowLikeBadge, state.showLikedBadge, colors,
+                    subtitle = L.rowShowLikeBadgeNote) { viewModel.setShowLikedBadge(!state.showLikedBadge) }
                 Spacer(Modifier.height(14.dp))
             }
         }
-        // ---- 上栏（r16：搜索框常驻 / 显示排序 / 静止隐藏 三个开关 → 一个三档）----
-        val barPreset = when {
-            state.searchPersistent && state.showSortBar && !state.topBarAutoHide -> 0
-            !state.searchPersistent && !state.showSortBar && !state.topBarAutoHide -> 1
-            !state.searchPersistent && !state.showSortBar && state.topBarAutoHide -> 2
-            else -> -1
-        }
-        fun applyBar(search: Boolean, sort: Boolean, hide: Boolean) {
-            if (state.searchPersistent != search) viewModel.setSearchPersistent(search)
-            if (state.showSortBar != sort) viewModel.setShowSortBar(sort)
-            if (state.topBarAutoHide != hide) viewModel.setTopBarAutoHide(hide)
-        }
-        Text(L.topBarLevel, color = headerColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            when (barPreset) {
-                0 -> L.topBarFullNote
-                1 -> L.topBarSimpleNote
-                2 -> L.topBarImmersiveNote
-                else -> L.customCombo
-            },
-            color = colors.subText, fontSize = 12.sp
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModeSwatch(L.topBarFull, barPreset == 0, colors, modifier = Modifier.weight(1f)) { applyBar(true, true, false) }
-            ModeSwatch(L.topBarSimple, barPreset == 1, colors, modifier = Modifier.weight(1f)) { applyBar(false, false, false) }
-            ModeSwatch(L.topBarImmersive, barPreset == 2, colors, modifier = Modifier.weight(1f)) { applyBar(false, false, true) }
-        }
-        // 「全屏播放卡片」开关已砍（r16）：双击卡片空白处切换，状态照旧持久化
+        // ---- 上栏（5.1.1：恢复为三个独立开关）----
+        SettingToggleRow(L.searchPinned, state.searchPersistent, colors,
+            subtitle = L.searchPinnedOff) { viewModel.setSearchPersistent(!state.searchPersistent) }
+        Spacer(Modifier.height(10.dp))
+        SettingToggleRow(
+            L.topBarSort,
+            state.showSortBar,
+            colors,
+            subtitle = L.topBarSortOff
+        ) { viewModel.setShowSortBar(!state.showSortBar) }
+        Spacer(Modifier.height(10.dp))
+        SettingToggleRow(
+            L.topBarIdleHide,
+            state.topBarAutoHide,
+            colors,
+            subtitle = L.topBarIdleHideNote
+        ) { viewModel.setTopBarAutoHide(!state.topBarAutoHide) }
+        Spacer(Modifier.height(10.dp))
+        SettingToggleRow(
+            L.fullScreenCard,
+            state.fullScreenCard,
+            colors,
+            subtitle = L.fullScreenCardDesc
+        ) { viewModel.toggleFullScreenCard() }
         Spacer(Modifier.height(14.dp))
         MoreFold(L.moreAppearance, colors) {
         // ---- 自定义背景 ----

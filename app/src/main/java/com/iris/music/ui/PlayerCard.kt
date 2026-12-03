@@ -52,6 +52,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -165,8 +167,12 @@ fun PlayerCard(
      */
     fullScreen: Boolean = false,
     /** 双击卡片空白处（全屏切换入口）；null = 不响应双击，保持旧行为零延迟 */
-    onDoubleTapBlank: (() -> Unit)? = null
+    onDoubleTapBlank: (() -> Unit)? = null,
+    /** 5.1.1：全屏展开进度 0..1（调用方用 IrisMotion 动画），圆角/内边距/系统栏留白随之插值 */
+    fullScreenT: Float = if (fullScreen) 1f else 0f
 ) {
+    // 普通态卡片高度（px），全屏展开动画的起点
+    var restCardH by remember { mutableIntStateOf(0) }
     // 深色模式：深色卡片 + 白字 + 白图标；浅色模式：白色卡片 + 黑字 + 黑图标
     val cardColor = colors.playerCard
     val glass = isLiquidGlass
@@ -229,22 +235,40 @@ fun PlayerCard(
             // 横屏窄化：内容不再拉满整个横屏宽度，统一封顶后由外层 Column 居中。
             // 竖屏保持 fillMaxWidth 原样（竖屏宽度本就小于封顶值，但 tablet 竖屏
             // 可能超过，所以只在横屏生效）。全屏卡片两种朝向都铺满。
+            // 5.1.1 r29：全屏展开动画。r28 用 animateContentSize，它按动画尺寸裁剪、
+            // 子级却已按整屏尺寸布局——过渡中看到的是"大卡片中段被方框裁出来"：
+            // 圆角瞬间变直角、底部副控制行被裁掉、结束时才弹出来。
+            // 现在：记下普通态卡片高度，过渡中按 fullScreenT 在「卡片高 → 整屏高」之间
+            // 给定高度布局，surface/圆角/内容始终是同一个完整的卡片，没有裁剪。
+            .onSizeChanged { if (fullScreenT == 0f && !fullScreen) restCardH = it.height }
             .then(
                 when {
-                    fullScreen -> Modifier.fillMaxSize()
+                    fullScreen || fullScreenT > 0f -> Modifier
+                        .fillMaxWidth()
+                        .layout { m, c ->
+                            val maxH = if (c.hasBoundedHeight) c.maxHeight else restCardH
+                            val h = if (restCardH > 0 && maxH > restCardH)
+                                (restCardH + (maxH - restCardH) * fullScreenT).toInt()
+                            else maxH
+                            val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+                            layout(p.width, p.height) { p.place(0, 0) }
+                        }
                     isLandscape -> Modifier.widthIn(max = LANDSCAPE_PLAYER_MAX_WIDTH)
                     else -> Modifier.fillMaxWidth()
                 }
             )
             .irisSurface(
                 GlassLevel.PLAYER, colors,
-                if (fullScreen) androidx.compose.foundation.shape.RoundedCornerShape(0.dp) else IrisShape.card,
+                RoundedCornerShape(androidx.compose.ui.unit.lerp(LocalCorners.current.card, 0.dp, fullScreenT)),
                 solid = cardColor
             )
-            .then(
-                if (fullScreen) Modifier.statusBarsPadding().navigationBarsPadding()
-                    .padding(horizontal = 26.dp, vertical = 12.dp)
-                else Modifier.padding(horizontal = 18.dp, vertical = 18.dp)
+            .padding(
+                start = androidx.compose.ui.unit.lerp(18.dp, 26.dp, fullScreenT),
+                end = androidx.compose.ui.unit.lerp(18.dp, 26.dp, fullScreenT),
+                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() * fullScreenT +
+                    androidx.compose.ui.unit.lerp(18.dp, 12.dp, fullScreenT),
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() * fullScreenT +
+                    androidx.compose.ui.unit.lerp(18.dp, 12.dp, fullScreenT)
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -316,10 +340,17 @@ fun PlayerCard(
                 )
             }
         } else {
+            // 5.1.1：全屏竖屏不再把"卡片内容"整团居中（上下各空一大块、像没铺开）：
+            // 封面在上方剩余空间里居中，控制区贴底留 20dp，和系统播放页的重心一致。
             Column(
+                modifier = if (fullScreen) Modifier.fillMaxSize() else Modifier,
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
+                Box(
+                    if (fullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier,
+                    contentAlignment = Alignment.Center
+                ) {
                 PlayerCoverArt(
                     artworkPath = artworkPath,
                     positionMs = positionMs,
@@ -341,8 +372,9 @@ fun PlayerCard(
                         .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.46f)
                         .aspectRatio(1f)
                 )
+                }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(if (fullScreen) 8.dp else 20.dp))
 
                 PlayerControls(
                     title = infoSwap.title,
@@ -382,6 +414,7 @@ fun PlayerCard(
                     onClickArtist = artistClick,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (fullScreen) Spacer(Modifier.height(20.dp))
             }
         }
     }
