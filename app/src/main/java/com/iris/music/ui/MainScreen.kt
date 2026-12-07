@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -258,6 +259,35 @@ fun MainScreen(
 
     // 库页列表状态：提升到根层级，滚动条挂在根 Box 上（保证钉在屏幕右缘）
     val libraryListState = rememberLazyListState()
+
+    // v5.2.1（issue #7）：从播放页滑回曲库时，若离开曲库期间换过歌，列表自动定位到正在播放的那首。
+    // 只在"换过歌"时才跳：用户在曲库翻到某处、去播放页看一眼再回来，位置不该被打乱。
+    // 在曲库刚开始滑入（偏移 3%）时就定位，此时它几乎还在屏外，跳转不可见。
+    // 另：点击右侧快速滚动条本身也会定位到当前歌曲（已有功能）。
+    val latestState by rememberUpdatedState(state)
+    LaunchedEffect(pagerState) {
+        var songWhenLeft: Long? = null
+        var away = false
+        snapshotFlow { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+            .collect { pos ->
+                val st = latestState
+                if (!away && pos >= 0.97f) {
+                    away = true
+                    songWhenLeft = st.currentSong?.id
+                } else if (away && pos < 0.97f) {
+                    away = false
+                    val cur = st.currentSong
+                    if (cur != null && cur.id != songWhenLeft && st.currentIndex >= 0) {
+                        val recPoolNotEmpty = if (st.selectedFolders.isEmpty()) st.allSongs.isNotEmpty()
+                        else st.allSongs.any { it.folderPath in st.selectedFolders }
+                        val header = if (recPoolNotEmpty && st.searchQuery.isBlank() && st.showRecommendations) 1 else 0
+                        val target = st.currentIndex + header
+                        val visible = libraryListState.layoutInfo.visibleItemsInfo.any { it.index == target }
+                        if (!visible) libraryListState.scrollToItem(target)
+                    }
+                }
+            }
+    }
     // r14：首屏错峰浮现「已播过」标记提升到根层级（Crossfade 之外）。
     // 原先放在 LibraryPage 里用 rememberSaveable——但 LibraryPage 在 Crossfade(layout) 与 Pager 之内，
     // 切到卡片/堆叠/唱片墙时整棵子树被移除，保存值随之丢弃；切回列表又是 false，错峰重播：
@@ -322,6 +352,9 @@ fun MainScreen(
             // 回到同时起止的交叉淡化（任意时刻两层透明度之和≈1，不会露底），不做缩放。
             Crossfade(
                 targetState = state.layout,
+                // v5.2.1（issue #10）：窗口已延伸进挖孔区（横屏不再留黑条），
+                // 背景铺满，内容让开挖孔所在的那一侧（竖屏为 0）。
+                modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
                 animationSpec = if (IrisMotion.jelly) IrisMotion.appear() else tween(420, easing = IrisEase.standard),
                 label = "layoutSwitch"
             ) { layout ->
@@ -421,6 +454,7 @@ val scrollerVisible by remember {
             Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         ) {
             Spacer(Modifier.weight(0.335f))
             Box(Modifier.weight(0.385f)) {
@@ -1594,9 +1628,48 @@ visualizerEnabled = state.visualizerEnabled,
                 lyricFont = state.lyricFont,
                 lyricFontSize = state.lyricFontSize,
                 karaoke = state.karaokeLyric,
+                coverBgPath = if (state.lyricCoverBg) state.currentSong?.filePath else null,
                 onDismiss = { lyricOverlay.visible = false }
             )
         }
+    }
+}
+
+/**
+ * v5.2.1（issue #8）：歌词页封面背景。高清封面裁切铺满 → 大半径模糊（API 31+；更低版本
+ * 没有 RenderEffect，靠更重的蒙层压住细节）→ 按主题叠一层压暗/提亮蒙层保证歌词可读。
+ * 换歌时新封面淡入（叠在旧封面上），不闪空底。
+ */
+@Composable
+internal fun LyricCoverBackdrop(filePath: String, isDark: Boolean) {
+    var bmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(filePath) { ArtworkLoader.loadHiRes(filePath)?.let { bmp = it } }
+    val blurOk = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    Box(Modifier.fillMaxSize().background(if (isDark) Color(0xFF121218) else Color(0xFFF4F4F8))) {
+        androidx.compose.animation.Crossfade(bmp, animationSpec = IrisMotion.appear(), label = "lyricCover") { b ->
+            if (b != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = remember(b) { b.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { scaleX = 1.15f; scaleY = 1.15f } // 模糊边缘发虚，放大一点裁掉
+                        .blur(56.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle)
+                )
+            }
+        }
+        val scrimA = when {
+            isDark && blurOk -> 0.55f
+            isDark -> 0.78f
+            blurOk -> 0.62f
+            else -> 0.85f
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                (if (isDark) Color(0xFF121218) else Color(0xFFF4F4F8)).copy(alpha = scrimA)
+            )
+        )
     }
 }
 
@@ -1623,6 +1696,8 @@ internal fun LyricsOverlay(
     lyricFont: Int = 0,
     lyricFontSize: Float = 20f,
     karaoke: Boolean = true,
+    /** v5.2.1（issue #8）：非空时以该曲封面模糊铺底（覆盖玻璃/纯色背景）。 */
+    coverBgPath: String? = null,
     onDismiss: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -1722,11 +1797,15 @@ internal fun LyricsOverlay(
             listState.animateScrollBy(t.offset + t.size / 2f - focusLine, scrollSpec)
         }
     }
+    Box(Modifier.fillMaxSize()) {
+    if (!coverBgPath.isNullOrEmpty()) LyricCoverBackdrop(coverBgPath, colors.isDark)
     Box(
         Modifier
             .fillMaxSize()
             .then(
-                if (glass || frosted) {
+                if (!coverBgPath.isNullOrEmpty()) {
+                    Modifier
+                } else if (glass || frosted) {
                     lyricsGlass
                 } else if (frosted) {
                     Modifier.hazeChild(
@@ -1984,6 +2063,7 @@ internal fun LyricsOverlay(
         }
         }
     }
+    } // issue #8 背景容器
 }
 
 /**

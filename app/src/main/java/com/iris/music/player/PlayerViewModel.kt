@@ -169,6 +169,8 @@ data class PlayerUiState(
     val coverLyricLines: Int = 1,
     /** r12：堆叠/横向卡片下封面歌词铺满整张封面（暗层 + 多行滚动，当前行高亮居中） */
     val coverLyricFull: Boolean = false,
+    /** v5.2.1（issue #8）：全屏歌词以当前专辑封面（模糊 + 压暗/提亮）作背景。 */
+    val lyricCoverBg: Boolean = false,
     /** 全屏歌词当前行的伪逐字扫光（无词级时间时按行时长匀速扫过） */
     val karaokeLyric: Boolean = true,
     /** 全屏歌词对齐：0=靠左 1=居中 2=靠右 */
@@ -308,6 +310,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             coverLyric = prefs.getBoolean(KEY_COVER_LYRIC, false),
             coverLyricLines = prefs.getInt(KEY_COVER_LYRIC_LINES, 1).coerceIn(1, 3),
             coverLyricFull = prefs.getBoolean(KEY_COVER_LYRIC_FULL, false),
+            lyricCoverBg = prefs.getBoolean(KEY_LYRIC_COVER_BG, false),
             karaokeLyric = prefs.getBoolean(KEY_KARAOKE_LYRIC, true),
             lyricAlign = prefs.getInt(KEY_LYRIC_ALIGN, 1).coerceIn(0, 2),
             lyricFont = if (prefs.getInt(KEY_LYRIC_FONT, 0) == 1) 1 else 0,
@@ -381,6 +384,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
      * 与 MusicService.settleListenTime 同口径：只在 isPlaying 期间走表。
      */
     private var prevSongId: Long = -1L
+
+    /**
+     * v5.2.1（issue #3）：用户点歌/划卡后，MediaController 要绕服务一圈才会把
+     * currentMediaItem 换成新歌。这段窗口内的同步回调（例如 isPlaying 先变 true）
+     * 读到的还是上一首，会把 currentIndex/时长回写成旧值一拍——堆叠排布里表现为
+     * 上一首卡闪回 1 帧、新卡显示旧时长。记录待生效的目标，窗口内忽略旧值。
+     */
+    private var pendingSongId: Long = -1L
+    private var pendingSince: Long = 0L
     private var prevAccumMs: Long = 0L
     /** 当前"正在播放"时间段的起点（elapsedRealtime），0 = 没有在走表 */
     private var prevLegStartElapsed: Long = 0L
@@ -579,6 +591,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             c.prepare()
         }
         c.play()
+        pendingSongId = queue[index].id
+        pendingSince = android.os.SystemClock.uptimeMillis()
         _state.value = _state.value.copy(currentIndex = index)
     }
 
@@ -1168,6 +1182,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean(KEY_COVER_LYRIC_FULL, enabled).apply()
         _state.value = _state.value.copy(coverLyricFull = enabled)
     }
+    /** 全屏歌词背景用专辑封面（issue #8）。 */
+    fun setLyricCoverBg(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LYRIC_COVER_BG, enabled).apply()
+        _state.value = _state.value.copy(lyricCoverBg = enabled)
+    }
     /** 全屏歌词伪逐字扫光开关。 */
     fun setKaraokeLyric(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_KARAOKE_LYRIC, enabled).apply()
@@ -1679,6 +1698,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         // 播放器时间线开着随机时是洗牌序，c.currentMediaItemIndex 与主页下标
         // 完全不对应——必须按 mediaId 反查主页队列下标，高亮才是对的。
         val cid = c.currentMediaItem?.mediaId?.toLongOrNull()
+        if (pendingSongId != -1L) {
+            val stale = cid != pendingSongId &&
+                android.os.SystemClock.uptimeMillis() - pendingSince < 1500L
+            if (stale) return
+            pendingSongId = -1L
+        }
         val newIndex = if (cid != null) _state.value.queue.indexOfFirst { it.id == cid }
             .takeIf { it >= 0 } ?: c.currentMediaItemIndex else c.currentMediaItemIndex
         val newSong = _state.value.queue.getOrNull(newIndex)
@@ -2157,6 +2182,7 @@ private const val KEY_THEME = "theme"
         const val KEY_COVER_LYRIC = "cover_lyric"
         const val KEY_COVER_LYRIC_LINES = "cover_lyric_lines"
         const val KEY_COVER_LYRIC_FULL = "cover_lyric_full"
+        const val KEY_LYRIC_COVER_BG = "lyric_cover_bg"
         const val KEY_KARAOKE_LYRIC = "karaoke_lyric"
         const val KEY_LYRIC_ALIGN = "lyric_align"
         const val KEY_LYRIC_FONT = "lyric_font"

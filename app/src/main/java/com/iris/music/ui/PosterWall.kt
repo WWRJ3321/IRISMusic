@@ -18,7 +18,6 @@
 package com.iris.music.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
@@ -65,6 +64,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -974,15 +974,18 @@ private fun PosterWallBody(
         // 列数随队列规模自适应，让画布尽量接近方形：横向循环周期拉长，
         // 不再"左右滑几下就绕回原点"。
         // （currentIndex/likedIds 现在是 PosterWallBody 的稳定参数，不再读 state）
-        // 布局随队列与"点赞集合"重建：点赞变化会让该歌重排到更大卡（有整墙淡入过渡掩盖）。
+        // 布局只随队列重建；点赞集合与播放次数都取进墙快照。
         // 播放次数用"进墙快照"，避免切歌写库导致整墙重排跳动。
         // v5.0.1：基础装箱挪出主线程。小队列（≤ WALL_SYNC_MAX）仍同步算，首帧即有墙、零闪；
         // 大库在 Dispatchers.Default 算（含读播放次数快照），算好前沿用同一队列的上一份结果，
         // 队列已换则先给空墙（整墙淡入过渡会盖住这一两帧），避免旧磁贴 idx 越界指向新队列。
-        val syncLayout = if (queue.size <= WALL_SYNC_MAX) remember(queue, likedIds) { computeWallLayout(queue, likedIds) } else null
-        val asyncLayout by produceState<Pair<List<Song>, Triple<List<WallTile>, Int, Int>>?>(null, queue, likedIds) {
+        // v5.2.1：点赞集合也改为"进墙快照"（随队列刷新）。以前在墙上点个赞，
+        // 整面墙会淡出、缩放、重新装箱，视角也乱了；现在点赞只在下次进墙/换队列时影响大小。
+        val likedSnapshot = remember(queue) { likedIds }
+        val syncLayout = if (queue.size <= WALL_SYNC_MAX) remember(queue) { computeWallLayout(queue, likedSnapshot) } else null
+        val asyncLayout by produceState<Pair<List<Song>, Triple<List<WallTile>, Int, Int>>?>(null, queue) {
             if (queue.size > WALL_SYNC_MAX) {
-                val q = queue; val l = likedIds
+                val q = queue; val l = likedSnapshot
                 value = q to withContext(Dispatchers.Default) { computeWallLayout(q, l) }
             }
         }
@@ -1069,7 +1072,10 @@ private fun PosterWallBody(
         // 2 格的量化误差由行桶余量与视口外扩共同覆盖；相机图层仍逐帧跟手移动。
         val qox = remember { mutableFloatStateOf(0f) }
         val qoy = remember { mutableFloatStateOf(0f) }
-        val visibleQuantum = step * 2f
+        // v5.2.1：2 格 → 1 格。2 格一档时每跨一档一次性组合一大条新卡（含封面加载协程、4 个尺寸动画），
+        // 这一帧的组合开销正是"滑墙偶发顿一下"的来源；1 格一档把同样的工作摊成两半、更均匀。
+        // 外扩余量 3 格仍足以覆盖 1 格量化滞后。
+        val visibleQuantum = step * 1f
         LaunchedEffect(visibleQuantum) {
             snapshotFlow {
                 Offset(
@@ -1274,15 +1280,7 @@ val out = ArrayList<VisibleTile>(48)
         LaunchedEffect(allTiles) {
             if (!wallInitialized) { wallInitialized = true; return@LaunchedEffect }
             wallAnim.snapTo(0f)
-            wallAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.keyframes {
-                    durationMillis = 360
-                    0.0f at 0 using FastOutSlowInEasing
-                    0.85f at 120 using FastOutSlowInEasing
-                    1.0f at 360
-                }
-            )
+            wallAnim.animateTo(targetValue = 1f, animationSpec = IrisMotion.appear())
         }
 
         Box(
@@ -1551,25 +1549,10 @@ private fun PosterTile(
     //   4) 透明度——重排的卡轻微淡入，消除闪现感
     // jelly 模式：全部换成弹簧物理——位置 spring 回弹（果冻抖动感），
     // 尺寸变化带明显 squash & stretch 拉伸，落位时像果冻一样 wobble。
-    val tileEasing = FastOutSlowInEasing
-    // 间距统一：主卡长大与邻居让位必须同一时刻开始、同一时长结束，
-    // 否则主卡先撑大、邻居还没挪开的瞬间右侧会露出渐现的缝（曾靠出血盖，现出血已关）。
-    // 去掉 42ms 错峰，全部 delay 0 → 整片同步重排，瞬时缝消除。
-    val moveDelay = if (active) 0 else 0
-    val moveSpec: androidx.compose.animation.core.AnimationSpec<Float> = if (zooming) {
-        androidx.compose.animation.core.snap()
-    } else if (jelly) {
-        androidx.compose.animation.core.spring(
-            dampingRatio = 0.75f,
-            stiffness = 320f
-        )
-    } else {
-        androidx.compose.animation.core.tween(
-            durationMillis = 300,
-            delayMillis = moveDelay,
-            easing = tileEasing
-        )
-    }
+    // v5.2.1：让位/换歌重排统一走 IrisMotion.move()（非果冻 = 强调曲线 320ms，果冻 = 全局同一组弹簧），
+    // 与卡片、堆叠等其它界面同一节奏。主卡与邻居同时起止，不错峰（错峰会露缝）。
+    val moveSpec: androidx.compose.animation.core.AnimationSpec<Float> =
+        if (zooming) androidx.compose.animation.core.snap() else IrisMotion.move()
     val animLeft by androidx.compose.animation.core.animateFloatAsState(
         targetValue = baseLeft,
         animationSpec = moveSpec,
@@ -1580,19 +1563,7 @@ private fun PosterTile(
         animationSpec = moveSpec,
         label = "tileTop"
     )
-    val sizeSpec: androidx.compose.animation.core.AnimationSpec<Float> = if (zooming) {
-        androidx.compose.animation.core.snap()
-    } else if (jelly) {
-        androidx.compose.animation.core.spring(
-            dampingRatio = 0.72f,
-            stiffness = 280f
-        )
-    } else {
-        androidx.compose.animation.core.tween(
-            durationMillis = 300,
-            easing = tileEasing
-        )
-    }
+    val sizeSpec = moveSpec
     val animW by androidx.compose.animation.core.animateFloatAsState(
         targetValue = renderW,
         animationSpec = sizeSpec,
@@ -1653,6 +1624,9 @@ private fun PosterTile(
                 )
         ) {
         SongArtwork(song.filePath, song.id, Modifier.fillMaxSize(), isDark = colors.isDark, noteIcon = true)
+        // v5.2.1：播放卡占 2×2，放大后 256px 缩略图会糊；在其上叠一层高清图（与全屏卡片同一个 1080px 缓存），
+        // 就绪后淡入。只有 active 这一张会加载，普通磁贴不变。
+        if (active) PosterHiResCover(song.filePath)
         Box(
             Modifier
                 .fillMaxSize()
@@ -2205,3 +2179,20 @@ private var globalDurationMs: Long = 0
 private var globalPosSampleAt: Long = 0
 /** 逐字扫光开关（跟随设置里的「逐字扫光」，与全屏歌词同一开关） */
 private var globalKaraoke: Boolean = true
+
+/** 播放卡高清封面层：后台解码 1080px 图（ArtworkLoader.loadHiRes，有独立小缓存），就绪后淡入盖住缩略图。 */
+@Composable
+private fun PosterHiResCover(filePath: String?) {
+    if (filePath.isNullOrEmpty()) return
+    var hi by remember(filePath) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(filePath) { hi = ArtworkLoader.loadHiRes(filePath) }
+    val bmp = hi ?: return
+    val fade = remember(filePath) { Animatable(0f) }
+    LaunchedEffect(bmp) { fade.animateTo(1f, IrisMotion.appear()) }
+    androidx.compose.foundation.Image(
+        bitmap = remember(bmp) { bmp.asImageBitmap() },
+        contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }
+    )
+}

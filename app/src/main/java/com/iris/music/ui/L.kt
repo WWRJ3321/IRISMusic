@@ -432,6 +432,8 @@ object L {
     val coverLyric get() = if (zh) "封面歌词" else "Cover lyric"
     val coverLyricNote get() = if (zh) "封面左下角歌词，换句时模糊渐隐渐出" else "Lyrics in the cover's corner, blurring in and out between lines"
     val coverLyricLinesLabel get() = if (zh) "显示行数" else "Lines shown"
+    val lyricCoverBg get() = if (zh) "歌词背景用封面" else "Cover as lyrics background"
+    val lyricCoverBgNote get() = if (zh) "全屏歌词以当前封面模糊铺底" else "Full-screen lyrics show the blurred cover behind them"
     val coverLyricFull get() = if (zh) "歌词铺满封面" else "Lyrics fill the cover"
     val coverLyricFullNote get() = if (zh) "堆叠 / 横向卡片下，封面压暗并滚动显示多行歌词，当前行居中高亮" else "In Stack / Carousel layouts, the cover dims and shows scrolling lyrics with the current line centered and highlighted"
     val lines1 get() = if (zh) "1 行" else "1"

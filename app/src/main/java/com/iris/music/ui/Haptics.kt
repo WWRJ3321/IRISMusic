@@ -112,7 +112,9 @@ object Haptics {
         if (!enabled) return
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
-        runCatching {
+        // v5.2.1：vibrate() 是一次跨进程 binder 调用，部分机型马达 HAL 会阻塞数毫秒；
+        // 滑墙时最多每秒 22 次全压在主线程 = 偶发掉帧。改为单独后台线程串行发出。
+        vibExecutor.execute { runCatching {
             when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
                     v.vibrate(VibrationEffect.createPredefined(predefined))
@@ -123,6 +125,9 @@ object Haptics {
                     v.vibrate(fallbackMs)
                 }
             }
-        }
+        } }
     }
+
+    private val vibExecutor: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "iris-haptics").apply { isDaemon = true } }
 }

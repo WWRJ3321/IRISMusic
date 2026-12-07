@@ -109,6 +109,14 @@ class MainActivity : ComponentActivity() {
     private fun enableImmersiveMode() {
         // 内容延伸到状态栏/导航栏区域，背景铺满全屏（消除黑块）
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // v5.2.1（issue #10）：横屏时挖孔落在左/右侧，默认模式会把那一条留成黑边。
+        // SHORT_EDGES 让窗口画进挖孔区，内容侧的让位由 MainScreen 的 displayCutout 内边距处理。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         // 保持系统栏常驻（不隐藏），只做透明化处理，避免滑动唤出导致退应用要划两次
     }
 

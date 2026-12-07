@@ -606,6 +606,13 @@ internal fun SettingsPanel(
             colors,
             subtitle = L.karaokeNote
         ) { viewModel.setKaraokeLyric(!state.karaokeLyric) }
+        Spacer(Modifier.height(12.dp))
+        SettingToggleRow(
+            L.lyricCoverBg,
+            state.lyricCoverBg,
+            colors,
+            subtitle = L.lyricCoverBgNote
+        ) { viewModel.setLyricCoverBg(!state.lyricCoverBg) }
         Spacer(Modifier.height(14.dp))
         // ---- 悬浮歌词 ----
         FloatingLyricSection(colors, headerColor)

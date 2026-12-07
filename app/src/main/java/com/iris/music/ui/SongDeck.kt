@@ -473,6 +473,7 @@ fun SongDeck(
                 onSeek = onSeek,
                 lyricAlign = state.lyricAlign,
                 karaoke = state.karaokeLyric,
+                coverBgPath = if (state.lyricCoverBg) state.currentSong?.filePath else null,
                 onDismiss = { lyricOverlay.visible = false }
             )
         }
@@ -1168,13 +1169,18 @@ private fun DeckStack(
                         // "先往左拖、又往右弹回去"不该被判成切歌
                         val pass = dir != 0 &&
                             if (strongFling) velDir == dir else abs(cardX) >= throwPx
+                        // v5.2.1（issue #9）：未达切歌条件必须与"越过队首"区分开。
+                        // 旧写法用 -1 表示"不切"，可 -1 恰好也是队首再往前一首——
+                        // 列表循环模式下被下面的回绕规则改成 lastIndex，于是
+                        // "拖出去又拖回来松手"（位移够门槛、但速度反向/没过阈值）直接跳到最后一首。
                         val rawTarget = when {
-                            !pass -> -1
+                            !pass -> Int.MIN_VALUE
                             dir < 0 -> top + 1
                             else -> top - 1
                         }
                         // 到头/尾时循环（仅 ALL 模式）。OFF 模式弹回原位。
                         val target = when {
+                            rawTarget == Int.MIN_VALUE -> -1
                             rawTarget !in queue.indices && state.repeatMode == RepeatMode.ALL -> {
                                 if (rawTarget > queue.lastIndex) 0 else queue.lastIndex
                             }
@@ -1292,6 +1298,13 @@ private fun DeckStack(
                                 val u = (cardX / flyOut).coerceIn(0f, 1f)
                                 translationX = cardX - flyOut
                                 rotationZ = -STACK_TILT * 4f * u * (1f - u)
+                                // v5.2.1（issue #3）：停泊在屏幕左外时彻底隐藏。
+                                // 这张卡最后画、盖在最上层，只靠 translationX 把它挪出屏幕；
+                                // MagicOS 实录逐帧可见：切歌后播放状态更新、整沓重组的那一帧，
+                                // 上一首整张卡出现在正中央 1 帧（≈16ms）再消失——即"闪屏"。
+                                // 推断是该机型渲染管线在图层属性重建时丢了一帧位移。
+                                // 停泊时 alpha=0：即便位移丢一帧也看不见；右划一开始就恢复可见。
+                                alpha = if (cardX > 0.5f) 1f else 0f
                                 return@graphicsLayer
                             }
 

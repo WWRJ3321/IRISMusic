@@ -244,7 +244,8 @@ object ArtworkLoader {
         if (df != null && df.exists()) {
             // 与新解码同为 RGB_565：默认 ARGB_8888 会让磁盘缓存热起来后内存缓存占用翻倍
             val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
-            val bmp = runCatching { BitmapFactory.decodeFile(df.absolutePath, opts) }.getOrNull()
+            // v5.2.1：IO 线程上提前触发 GPU 纹理上传（prepareToDraw），避免滑墙时新卡第一次绘制在 RenderThread 上同步上传而掉帧
+            val bmp = runCatching { BitmapFactory.decodeFile(df.absolutePath, opts) }.getOrNull()?.also { it.prepareToDraw() }
             if (bmp != null) {
                 // 命中即刷新时间戳：淘汰按"最近使用"而不是"写入时间"
                 runCatching { df.setLastModified(System.currentTimeMillis()) }
@@ -331,7 +332,7 @@ object ArtworkLoader {
         }
         return runCatching {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        }.getOrNull()
+        }.getOrNull()?.also { it.prepareToDraw() }
     }
 
     /**
